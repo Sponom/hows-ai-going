@@ -163,7 +163,6 @@ export default function App() {
     cityName?: string | null;
     aiShare?: number | null;
   }) => {
-    const url = new URL(window.location.origin + window.location.pathname);
     const targetCountry =
       override?.countryCode !== undefined
         ? override.countryCode
@@ -172,9 +171,14 @@ export default function App() {
       override?.cityName !== undefined
         ? override.cityName
         : selectedCity?.cityName ?? null;
-    if (targetCountry) url.searchParams.set('sector', targetCountry);
+    const basePath = targetCountry
+      ? `/country/${targetCountry.toLowerCase()}`
+      : roleFilter !== 'all'
+        ? `/area/${roleFilter}`
+        : '/';
+    const url = new URL(basePath, window.location.origin);
     if (targetCountry && targetCity) url.searchParams.set('city', targetCity);
-    if (roleFilter !== 'all') url.searchParams.set('role', roleFilter);
+    if (targetCountry && roleFilter !== 'all') url.searchParams.set('role', roleFilter);
     if (symptomFilter !== 'all') url.searchParams.set('case', symptomFilter);
 
     let text = t.shareTextGlobal;

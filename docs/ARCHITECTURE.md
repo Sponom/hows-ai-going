@@ -8,7 +8,7 @@
 - **Backend API:** Hono on **Cloudflare Workers** (also serves `dist/` via Workers Static Assets)
 - **Database:** **Cloudflare D1** (`hows-ai-going-db`)
 - **Geolocation:** Built-in Cloudflare `request.cf` metadata (`country`, `city`, `latitude`, `longitude`)
-- **Analytics:** Cookie-free Cloudflare Web Analytics + Cloudflare Workers Observability
+- **Analytics:** Cloudflare Web Analytics + Google Analytics 4 + Cloudflare Workers Observability
 
 ## Database Schema (`migrations/0001_init.sql` – `0004_feedback.sql`)
 - `signals` — current anonymous responses:

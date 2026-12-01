@@ -71,7 +71,7 @@ Thresholds live in [`shared/config.ts`](../shared/config.ts) (`country: 25 / 150
 ---
 
 ## 5. Privacy & Anonymity
-- No accounts, emails, or cookies required.
+- No accounts, emails, or sign-up required.
 - Client stores a random anonymous token in `localStorage` so each browser maps to one updatable answer (stored server-side only as a salted SHA-256 hash).
 - Raw IP addresses are never saved (only a daily salted hash for soft anti-spam rate-limiting).
 - Coordinates are rounded to `0.1°` (~11 km).

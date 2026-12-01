@@ -14,7 +14,7 @@ Public discussions around AI tend to swing between hype and doom, while existing
 
 - **Interactive Global Map:** Natural Earth 2D map (`d3-geo` + `world-atlas` 50m) with neutral disputed-territory rendering (`Natural Earth` breakaway boundaries) and a perceptually uniform Viridis color scale.
 - **World Then & Now:** Interactive split-curtain comparison tracking how adoption shifted over the past 12 months (`12m`, `6m`, `3m`, `now`).
-- **5-Second Anonymous Check-in:** Single-step survey with optional domain/use-case filters, zero accounts, zero cookies, and a downloadable `1080×1080` PNG result card.
+- **5-Second Anonymous Check-in:** Single-step survey with optional domain/use-case filters, zero accounts, no personal data, and a downloadable `1080×1080` PNG result card.
 - **Calibration Thresholds:** Countries and cities stay uncolored ("calibrating") with live city pins until they cross minimum sample thresholds, preventing small-sample noise from distorting rankings.
 - **7 Languages & Dual Themes:** Full localization in `EN`, `RU`, `ES`, `PT-BR`, `JA`, `KO`, and `DE`, with Light and Dark modes.
 
