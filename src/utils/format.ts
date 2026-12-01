@@ -81,6 +81,30 @@ export function formatVisibleCount(
   return template.replace('{n}', formatted);
 }
 
+export function formatCitiesCount(
+  count: number,
+  locale: Locale,
+  fallbackTemplate: string,
+): string {
+  if (locale === 'en') {
+    return count === 1 ? '1 city' : `${count} cities`;
+  }
+  if (locale === 'ru') {
+    const mod100 = count % 100;
+    const mod10 = count % 10;
+    const word =
+      mod100 >= 11 && mod100 <= 14
+        ? 'городов'
+        : mod10 === 1
+          ? 'город'
+          : mod10 >= 2 && mod10 <= 4
+            ? 'города'
+            : 'городов';
+    return `${count} ${word}`;
+  }
+  return fallbackTemplate.replace('{n}', String(count));
+}
+
 export function formatTimeAgo(timestampMs: number, locale: Locale): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
   try {

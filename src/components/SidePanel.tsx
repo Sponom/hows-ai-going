@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ChevronRight,
   Globe2,
+  HelpCircle,
   MapPin,
   Search,
   Share2,
@@ -12,10 +13,12 @@ import {
 import { APP_CONFIG } from '../../shared/config';
 import { NUMERIC_TO_ALPHA2 } from '../../shared/geo-codes';
 import {
+  LEVEL_META,
   ROLE_ICONS,
   SYMPTOM_ICONS,
   type RoleId,
   type SymptomId,
+  type UsageLevel,
 } from '../../shared/taxonomy';
 import type {
   CityStat,
@@ -26,11 +29,13 @@ import type { MySavedLocation } from '../hooks/useRadar';
 import type { Dictionary, Locale } from '../i18n/translations';
 import {
   countryCodeToFlag,
+  formatCitiesCount,
   formatVisibleCount,
   getCityDisplayName,
   getCountryName,
   indexToColor,
 } from '../utils/format';
+import { LevelBreakdown } from './LevelBreakdown';
 import { SignalBars } from './SignalBars';
 import { Tooltip } from './Tooltip';
 
@@ -45,6 +50,7 @@ interface SidePanelProps {
   selectedCountry: string | null;
   selectedCity: CityStat | null;
   myLocation: MySavedLocation | null;
+  myLevel?: UsageLevel | null;
   onSelectCountry: (code: string | null) => void;
   onSelectCity: (city: CityStat | null) => void;
   onOpenSurvey: () => void;
@@ -67,6 +73,7 @@ export function SidePanel({
   selectedCountry,
   selectedCity,
   myLocation,
+  myLevel = null,
   onSelectCountry,
   onSelectCity,
   onOpenSurvey,
@@ -79,6 +86,8 @@ export function SidePanel({
 }: SidePanelProps) {
   const [tab, setTab] = useState<'rankings' | 'roles' | 'cases'>('rankings');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const isFiltered = roleFilter !== 'all' || symptomFilter !== 'all';
 
   const countryStatMap = useMemo(() => {
     const map = new Map<string, CountryStat>();
@@ -115,24 +124,26 @@ export function SidePanel({
         stat: countryStatMap.get(c.code) ?? null,
       }));
 
-    const matchingCities = (snapshot?.cities ?? [])
-      .filter((city) => {
-        const localName = getCityDisplayName(
-          city.cityName,
-          city.countryCode,
-          locale,
-        ).toLowerCase();
-        const countryName = getCountryName(city.countryCode, locale).toLowerCase();
-        return (
-          localName.includes(q) ||
-          city.cityName.toLowerCase().includes(q) ||
-          countryName.includes(q)
-        );
-      })
-      .slice(0, 8);
+    const matchingCities = isFiltered
+      ? []
+      : (snapshot?.cities ?? [])
+          .filter((city) => {
+            const localName = getCityDisplayName(
+              city.cityName,
+              city.countryCode,
+              locale,
+            ).toLowerCase();
+            const countryName = getCountryName(city.countryCode, locale).toLowerCase();
+            return (
+              localName.includes(q) ||
+              city.cityName.toLowerCase().includes(q) ||
+              countryName.includes(q)
+            );
+          })
+          .slice(0, 8);
 
     return { countries: matchingCountries, cities: matchingCities };
-  }, [searchQuery, allCountriesIndex, countryStatMap, snapshot, locale]);
+  }, [searchQuery, allCountriesIndex, countryStatMap, snapshot, locale, isFiltered]);
 
   const countryStat: CountryStat | null =
     selectedCountry ? countryStatMap.get(selectedCountry) ?? null : null;
@@ -278,14 +289,56 @@ export function SidePanel({
                       }}
                     />
                   </div>
-                  {selectedCity.topSymptom && (
+                  <div className="pt-1">
+                    <div className="mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+                      {t.panelFrequencyTitle}
+                    </div>
+                    <LevelBreakdown
+                      levelShares={selectedCity.levelShares}
+                      myLevel={myLevel}
+                      t={t}
+                    />
+                    {myLevel !== null && myLevel !== undefined && (
+                      <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-sky-400/40 bg-sky-50/90 px-3 py-2 text-xs font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-sky-500/10 dark:text-sky-200">
+                        <span className="shrink-0">{LEVEL_META[myLevel].emoji}</span>
+                        <span>
+                          {t.panelSameAsYou
+                            .replace(
+                              '{place}',
+                              getCityDisplayName(
+                                selectedCity.cityName,
+                                selectedCity.countryCode,
+                                locale,
+                              ),
+                            )
+                            .replace(
+                              '{pct}',
+                              String(selectedCity.levelShares[myLevel] ?? 0),
+                            )
+                            .replace('{level}', t.levelLabels[myLevel].title)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {selectedCity.topAiCase && (
                     <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
                       <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        {t.panelTopCases}
+                        {t.panelCasesGroupAi}
                       </div>
                       <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {SYMPTOM_ICONS[selectedCity.topSymptom]}{' '}
-                        {t.symptomLabels[selectedCity.topSymptom].title}
+                        {SYMPTOM_ICONS[selectedCity.topAiCase]}{' '}
+                        {t.symptomLabels[selectedCity.topAiCase].title}
+                      </div>
+                    </div>
+                  )}
+                  {selectedCity.topNoAiReason && (
+                    <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        {t.panelCasesGroupNoAi}
+                      </div>
+                      <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {SYMPTOM_ICONS[selectedCity.topNoAiReason]}{' '}
+                        {t.symptomLabels[selectedCity.topNoAiReason].title}
                       </div>
                     </div>
                   )}
@@ -379,53 +432,68 @@ export function SidePanel({
                 />
               ) : (
                 <div className="mt-5 space-y-5">
-                  <div>
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                        {t.panelUsingAi}
-                      </span>
-                      <span
-                        className="num-tabular text-3xl font-extrabold"
-                        style={{ color: indexToColor(countryStat.aiUserShare) }}
-                      >
-                        {countryStat.aiUserShare}%
-                      </span>
-                    </div>
-                    <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${countryStat.aiUserShare}%`,
-                          backgroundColor: indexToColor(countryStat.aiUserShare),
-                        }}
-                      />
-                    </div>
-                  </div>
+                  {(() => {
+                    const countryMetric =
+                      isFiltered && countryStat.filterShare !== undefined
+                        ? countryStat.filterShare
+                        : countryStat.aiUserShare;
+                    const countryMetricLabel = isFiltered
+                      ? t.filterMetricAiUsers
+                      : t.panelUsingAi;
+                    return (
+                      <div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                            {countryMetricLabel}
+                          </span>
+                          <span
+                            className="num-tabular text-3xl font-extrabold"
+                            style={{ color: indexToColor(countryMetric) }}
+                          >
+                            {countryMetric}%
+                          </span>
+                        </div>
+                        <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${countryMetric}%`,
+                              backgroundColor: indexToColor(countryMetric),
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
 
-                  {countryStat.topSymptoms.length > 0 && (
+                  {!isFiltered && (
                     <div>
                       <div className="mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-                        {t.panelTopCases}
+                        {t.panelFrequencyTitle}
                       </div>
-                      <div className="space-y-1.5">
-                        {countryStat.topSymptoms.map((s) => (
-                          <div
-                            key={s.id}
-                            className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-xs font-medium text-slate-800 ring-1 ring-slate-200/80 dark:bg-slate-950/60 dark:text-slate-200 dark:ring-slate-800"
-                          >
-                            <span className="truncate">
-                              {SYMPTOM_ICONS[s.id]} {t.symptomLabels[s.id].title}
-                            </span>
-                            <span className="num-tabular ml-2 text-slate-400">
-                              {s.count}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                      <LevelBreakdown
+                        levelShares={countryStat.levelShares}
+                        myLevel={myLevel}
+                        t={t}
+                      />
+                      {myLevel !== null && myLevel !== undefined && (
+                        <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-sky-400/40 bg-sky-50/90 px-3 py-2 text-xs font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-sky-500/10 dark:text-sky-200">
+                          <span className="shrink-0">{LEVEL_META[myLevel].emoji}</span>
+                          <span>
+                            {t.panelSameAsYou
+                              .replace('{place}', getCountryName(selectedCountry, locale))
+                              .replace(
+                                '{pct}',
+                                String(countryStat.levelShares[myLevel] ?? 0),
+                              )
+                              .replace('{level}', t.levelLabels[myLevel].title)}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {countryStat.topRoles.length > 0 && (
+                  {!isFiltered && countryStat.topRoles.length > 0 && (
                     <div>
                       <div className="mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
                         {t.panelTopRoles}
@@ -438,6 +506,52 @@ export function SidePanel({
                           >
                             {ROLE_ICONS[r.id]} {t.roleLabels[r.id]}
                           </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {!isFiltered && countryStat.topAiCases.length > 0 && (
+                    <div>
+                      <div className="mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+                        {t.panelCasesGroupAi}
+                      </div>
+                      <div className="space-y-1.5">
+                        {countryStat.topAiCases.map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-xs font-medium text-slate-800 ring-1 ring-slate-200/80 dark:bg-slate-950/60 dark:text-slate-200 dark:ring-slate-800"
+                          >
+                            <span className="truncate">
+                              {SYMPTOM_ICONS[s.id]} {t.symptomLabels[s.id].title}
+                            </span>
+                            <span className="num-tabular ml-2 font-semibold text-emerald-600 dark:text-emerald-400">
+                              {s.share}%
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {!isFiltered && countryStat.topNoAiReasons.length > 0 && (
+                    <div>
+                      <div className="mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+                        {t.panelCasesGroupNoAi}
+                      </div>
+                      <div className="space-y-1.5">
+                        {countryStat.topNoAiReasons.map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-xs font-medium text-slate-800 ring-1 ring-slate-200/80 dark:bg-slate-950/60 dark:text-slate-200 dark:ring-slate-800"
+                          >
+                            <span className="truncate">
+                              {SYMPTOM_ICONS[s.id]} {t.symptomLabels[s.id].title}
+                            </span>
+                            <span className="num-tabular ml-2 font-semibold text-indigo-600 dark:text-indigo-400">
+                              {s.share}%
+                            </span>
+                          </div>
                         ))}
                       </div>
                     </div>
@@ -460,8 +574,8 @@ export function SidePanel({
                 </div>
               )}
 
-              {/* Cities inside this country */}
-              {citiesInSelectedCountry.length > 0 && (
+              {/* Cities inside this country (hidden when filtered) */}
+              {!isFiltered && citiesInSelectedCountry.length > 0 && (
                 <div className="mt-5 border-t border-slate-200/80 pt-4 dark:border-slate-800">
                   <div className="mb-2.5 flex items-center justify-between">
                     <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">
@@ -540,56 +654,83 @@ export function SidePanel({
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <div
-                  title={t.summaryCoverageTooltip}
-                  className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/60"
+                <Tooltip
+                  side="bottom"
+                  align="start"
+                  wrap
+                  label={t.summaryCoverageTooltip}
                 >
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    <Globe2 className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />
-                    <span className="truncate">{t.summaryCoverageTitle}</span>
-                  </div>
-                  <div className="num-tabular mt-0.5 text-base font-extrabold leading-tight text-slate-900 dark:text-white">
-                    {snapshot ? snapshot.global.countriesReached : '—'}
-                    <span className="text-xs font-normal text-slate-400">
-                      /{APP_CONFIG.totalCountriesTarget}
-                    </span>
-                  </div>
-                </div>
-
-                <div
-                  title={t.summaryUsingAiTooltip}
-                  className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/60"
-                >
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    <Sparkles
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{
-                        color:
-                          snapshot?.global.globalAiUserShare !== null &&
-                          snapshot?.global.globalAiUserShare !== undefined
-                            ? indexToColor(snapshot.global.globalAiUserShare)
-                            : '#0ea5e9',
-                      }}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{t.summaryUsingAiTitle}</span>
-                  </div>
                   <div
-                    className="num-tabular mt-0.5 text-base font-extrabold leading-tight"
-                    style={{
-                      color:
-                        snapshot?.global.globalAiUserShare !== null &&
-                        snapshot?.global.globalAiUserShare !== undefined
-                          ? indexToColor(snapshot.global.globalAiUserShare)
-                          : undefined,
-                    }}
+                    tabIndex={0}
+                    className="w-full rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 outline-none transition hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700"
                   >
-                    {snapshot?.global.globalAiUserShare !== null &&
-                    snapshot?.global.globalAiUserShare !== undefined
-                      ? `${snapshot.global.globalAiUserShare}%`
-                      : '—'}
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      <Globe2 className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />
+                      <span className="truncate">{t.summaryCoverageTitle}</span>
+                      <HelpCircle className="ml-auto h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
+                    </div>
+                    <div className="num-tabular mt-0.5 text-base font-extrabold leading-tight text-slate-900 dark:text-white">
+                      {snapshot ? snapshot.global.countriesReached : '—'}
+                      <span className="text-xs font-normal text-slate-400">
+                        /{APP_CONFIG.totalCountriesTarget}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                </Tooltip>
+
+                {(() => {
+                  const kpiShare = isFiltered
+                    ? snapshot?.global.filterShare
+                    : snapshot?.global.globalAiUserShare;
+                  const kpiTitle = isFiltered
+                    ? t.summaryFilterShareTitle
+                    : t.summaryUsingAiTitle;
+                  const kpiTooltip = isFiltered
+                    ? t.summaryFilterShareTooltip
+                    : t.summaryUsingAiTooltip;
+
+                  return (
+                    <Tooltip
+                      side="bottom"
+                      align="end"
+                      wrap
+                      label={kpiTooltip}
+                    >
+                      <div
+                        tabIndex={0}
+                        className="w-full rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 outline-none transition hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700"
+                      >
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          <Sparkles
+                            className="h-3.5 w-3.5 shrink-0"
+                            style={{
+                              color:
+                                kpiShare !== null && kpiShare !== undefined
+                                  ? indexToColor(kpiShare)
+                                  : '#0ea5e9',
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{kpiTitle}</span>
+                          <HelpCircle className="ml-auto h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
+                        </div>
+                        <div
+                          className="num-tabular mt-0.5 text-base font-extrabold leading-tight"
+                          style={{
+                            color:
+                              kpiShare !== null && kpiShare !== undefined
+                                ? indexToColor(kpiShare)
+                                : undefined,
+                          }}
+                        >
+                          {kpiShare !== null && kpiShare !== undefined
+                            ? `${kpiShare}%`
+                            : '—'}
+                        </div>
+                      </div>
+                    </Tooltip>
+                  );
+                })()}
               </div>
             </div>
 
@@ -669,14 +810,20 @@ export function SidePanel({
                                     <span>{countryCodeToFlag(c.code)}</span>
                                     <span className="truncate">{c.name}</span>
                                   </div>
-                                  {c.stat && c.stat.strength >= 2 ? (
-                                    <span
-                                      className="num-tabular text-sm font-extrabold"
-                                      style={{ color: indexToColor(c.stat.aiUserShare) }}
-                                    >
-                                      {c.stat.aiUserShare}%
-                                    </span>
-                                  ) : c.stat ? (
+                                  {c.stat && c.stat.strength >= 2 ? (() => {
+                                    const statMetric =
+                                      isFiltered && c.stat.filterShare !== undefined
+                                        ? c.stat.filterShare
+                                        : c.stat.aiUserShare;
+                                    return (
+                                      <span
+                                        className="num-tabular text-sm font-extrabold"
+                                        style={{ color: indexToColor(statMetric) }}
+                                      >
+                                        {statMetric}%
+                                      </span>
+                                    );
+                                  })() : c.stat ? (
                                     <span className="rounded-lg bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
                                       {t.legendCalibrating}
                                     </span>
@@ -801,19 +948,27 @@ export function SidePanel({
                                       {formatVisibleCount(c.count, locale, t.votesCount) ??
                                         t.signalStrengthLabels[c.strength]}
                                     </span>
-                                    {cityCount > 0 && (
-                                      <span>· {cityCount} 📍</span>
+                                    {!isFiltered && cityCount > 0 && (
+                                      <span>
+                                        · {formatCitiesCount(cityCount, locale, t.citiesCountShort)}
+                                      </span>
                                     )}
                                   </div>
                                 </div>
-                                {c.strength >= 2 ? (
-                                  <span
-                                    className="num-tabular text-base font-extrabold"
-                                    style={{ color: indexToColor(c.aiUserShare) }}
-                                  >
-                                    {c.aiUserShare}%
-                                  </span>
-                                ) : (
+                                {c.strength >= 2 ? (() => {
+                                  const countryRowMetric =
+                                    isFiltered && c.filterShare !== undefined
+                                      ? c.filterShare
+                                      : c.aiUserShare;
+                                  return (
+                                    <span
+                                      className="num-tabular text-base font-extrabold"
+                                      style={{ color: indexToColor(countryRowMetric) }}
+                                    >
+                                      {countryRowMetric}%
+                                    </span>
+                                  );
+                                })() : (
                                   <span className="rounded-lg bg-sky-100 px-2 py-1 text-[11px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
                                     {t.legendCalibrating}
                                   </span>
@@ -824,7 +979,7 @@ export function SidePanel({
                         </div>
                       </div>
 
-                      {snapshot.cities.length > 0 && (
+                      {!isFiltered && snapshot.cities.length > 0 && (
                         <div>
                           <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-400">
                             {t.panelTopCities}
@@ -904,11 +1059,8 @@ export function SidePanel({
                             {ROLE_ICONS[r.role]} {t.roleLabels[r.role]}
                           </span>
                           <span className="flex items-center gap-2">
-                            <span
-                              className="num-tabular font-extrabold"
-                              style={{ color: indexToColor(r.aiUserShare) }}
-                            >
-                              {r.aiUserShare}%
+                            <span className="num-tabular font-bold text-slate-700 dark:text-slate-200">
+                              {r.share}%
                             </span>
                             {active && (
                               <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-500 text-white">
@@ -919,93 +1071,63 @@ export function SidePanel({
                         </div>
                         <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                           <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${r.aiUserShare}%`,
-                              backgroundColor: indexToColor(r.aiUserShare),
-                            }}
+                            className="h-full rounded-full bg-emerald-500"
+                            style={{ width: `${Math.min(100, r.share)}%` }}
                           />
                         </div>
-                        {formatVisibleCount(r.count, locale, t.votesCount) && (
-                          <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                            {formatVisibleCount(r.count, locale, t.votesCount)}
-                          </div>
-                        )}
                       </button>
                     );
                   })}
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-2.5">
                   <p className="px-1 text-xs text-slate-500 dark:text-slate-400">
                     {t.panelCasesFilterHint}
                   </p>
-                  {(
-                    [
-                      {
-                        kind: 'ai' as const,
-                        title: t.panelCasesGroupAi,
-                        items: snapshot.symptoms.filter((s) => s.kind === 'ai'),
-                      },
-                      {
-                        kind: 'no_ai' as const,
-                        title: t.panelCasesGroupNoAi,
-                        items: snapshot.symptoms.filter((s) => s.kind === 'no_ai'),
-                      },
-                    ]
-                  )
-                    .filter((group) => group.items.length > 0)
-                    .map((group) => (
-                      <div key={group.kind} className="space-y-2">
-                        <h4 className="px-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                          {group.title}
-                        </h4>
-                        {group.items.map((s) => {
-                          const active = symptomFilter === s.id;
-                          return (
-                            <button
-                              key={s.id}
-                              type="button"
-                              onClick={() =>
-                                onChangeSymptomFilter(active ? 'all' : s.id)
-                              }
-                              className={`w-full rounded-2xl border p-3.5 text-left transition ${
-                                active
-                                  ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/15'
-                                  : 'border-slate-200/80 bg-slate-50/70 hover:border-slate-300 hover:bg-white dark:border-slate-800/80 dark:bg-slate-900/40 dark:hover:border-slate-700 dark:hover:bg-slate-900'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2 text-sm">
-                                <span className="font-semibold text-slate-900 dark:text-slate-100">
-                                  {SYMPTOM_ICONS[s.id]} {t.symptomLabels[s.id].title}
+                  {snapshot.symptoms
+                    .filter((s) => s.kind === 'ai')
+                    .map((s) => {
+                      const active = symptomFilter === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeSymptomFilter(active ? 'all' : s.id)
+                          }
+                          className={`w-full rounded-2xl border p-3.5 text-left transition ${
+                            active
+                              ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/15'
+                              : 'border-slate-200/80 bg-slate-50/70 hover:border-slate-300 hover:bg-white dark:border-slate-800/80 dark:bg-slate-900/40 dark:hover:border-slate-700 dark:hover:bg-slate-900'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="font-semibold text-slate-900 dark:text-slate-100">
+                              {SYMPTOM_ICONS[s.id]} {t.symptomLabels[s.id].title}
+                            </span>
+                            <span className="flex items-center gap-2">
+                              <span className="num-tabular font-bold text-slate-700 dark:text-slate-200">
+                                {s.share}%
+                              </span>
+                              {active && (
+                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-500 text-white">
+                                  <X className="h-3 w-3" />
                                 </span>
-                                <span className="flex items-center gap-2">
-                                  <span className="num-tabular font-bold text-slate-700 dark:text-slate-200">
-                                    {s.share}%
-                                  </span>
-                                  {active && (
-                                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-500 text-white">
-                                      <X className="h-3 w-3" />
-                                    </span>
-                                  )}
-                                </span>
-                              </div>
-                              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                {t.symptomLabels[s.id].desc}
-                              </div>
-                              <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                                <div
-                                  className={`h-full rounded-full ${
-                                    s.kind === 'ai' ? 'bg-emerald-500' : 'bg-indigo-500'
-                                  }`}
-                                  style={{ width: `${Math.min(100, s.share)}%` }}
-                                />
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
+                              )}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                            {t.symptomLabels[s.id].desc}
+                          </div>
+                          <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                            <div
+                              className="h-full rounded-full bg-emerald-500"
+                              style={{ width: `${Math.min(100, s.share)}%` }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
                 </div>
               )}
             </div>

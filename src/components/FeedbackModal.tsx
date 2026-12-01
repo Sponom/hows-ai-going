@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Send, X } from 'lucide-react';
 import { FEEDBACK_KINDS, type FeedbackKind } from '../../shared/types';
-import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { useAnimatedModal, useBackdropClose } from '../hooks/useAnimatedModal';
 import type { Dictionary } from '../i18n/translations';
 
 interface FeedbackModalProps {
@@ -32,6 +32,7 @@ export function FeedbackModal({
   const [err, setErr] = useState<string | null>(null);
 
   const { mounted, closing } = useAnimatedModal(open);
+  const backdropProps = useBackdropClose(onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -82,7 +83,7 @@ export function FeedbackModal({
       className={`${
         closing ? 'animate-modal-backdrop-out pointer-events-none' : 'animate-modal-backdrop'
       } fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-4`}
-      onClick={onClose}
+      {...backdropProps}
     >
       <div
         className={`${

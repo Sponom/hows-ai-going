@@ -30,7 +30,7 @@ import {
 } from '../../shared/taxonomy';
 import type { GeoInfo, SignalSubmission } from '../../shared/types';
 import type { MySavedProfile } from '../hooks/useRadar';
-import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { useAnimatedModal, useBackdropClose } from '../hooks/useAnimatedModal';
 import type { Dictionary, Locale } from '../i18n/translations';
 import {
   countryCodeToFlag,
@@ -239,6 +239,7 @@ export function SurveyModal({
   }, [cityInput, cityName, locale, countryCode]);
 
   const { mounted, closing } = useAnimatedModal(open);
+  const backdropProps = useBackdropClose(onClose);
 
   if (!mounted) return null;
 
@@ -249,6 +250,9 @@ export function SurveyModal({
   const handleChooseLevel = (lvl: UsageLevel) => {
     if ((lvl === 0) !== (level === 0)) {
       setSymptoms([]);
+    }
+    if (lvl === 0) {
+      setDomains([]);
     }
     setLevel(lvl);
   };
@@ -299,7 +303,7 @@ export function SurveyModal({
         lat: finalCity ? lat : null,
         lng: finalCity ? lng : null,
         level,
-        domains,
+        domains: level === 0 ? [] : domains,
         symptoms,
       });
       setView('main');
@@ -313,7 +317,7 @@ export function SurveyModal({
   const displayLocation = cityName
     ? `${getCityDisplayName(cityName, countryCode, locale)}, ${getCountryName(countryCode, locale)}`
     : getCountryName(countryCode, locale);
-  const detailsCount = domains.length + symptoms.length;
+  const detailsCount = isNoAi ? symptoms.length : domains.length + symptoms.length;
 
   const headerTitle =
     view === 'main'
@@ -333,9 +337,7 @@ export function SurveyModal({
       className={`${
         closing ? 'animate-modal-backdrop-out pointer-events-none' : 'animate-modal-backdrop'
       } fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdropProps}
     >
       <div
         role="dialog"
@@ -653,52 +655,60 @@ export function SurveyModal({
 
           {view === 'details' && (
             <div className="space-y-6">
-              {/* Areas */}
-              <div>
-                <div className="mb-3 flex items-baseline justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    {isNoAi ? t.surveyStepDomainsNoAi : t.surveyStepDomainsAi}
-                  </h3>
-                  {domains.length > 0 && (
-                    <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
-                      {t.surveySelectedCount.replace('{n}', String(domains.length))}
-                    </span>
-                  )}
-                </div>
+              {/* Areas (only for AI users) */}
+              {!isNoAi && (
+                <div>
+                  <div className="mb-3 flex items-baseline justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      {t.surveyStepDomainsAi}
+                    </h3>
+                    {domains.length > 0 && (
+                      <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+                        {t.surveySelectedCount.replace('{n}', String(domains.length))}
+                      </span>
+                    )}
+                  </div>
 
-                <div className="space-y-3">
-                  {DOMAIN_GROUPS.map((group) => (
-                    <div key={group.key}>
-                      <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                        {t.surveyDomainGroups[group.key]}
+                  <div className="space-y-3">
+                    {DOMAIN_GROUPS.map((group) => (
+                      <div key={group.key}>
+                        <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                          {t.surveyDomainGroups[group.key]}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {group.ids.map((r) => {
+                            const selected = domains.includes(r);
+                            return (
+                              <button
+                                key={r}
+                                type="button"
+                                onClick={() => toggleDomain(r)}
+                                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition active:scale-[0.97] ${
+                                  selected
+                                    ? 'border-sky-500 bg-sky-500 text-white shadow-sm shadow-sky-500/20'
+                                    : 'border-slate-200 bg-slate-50/80 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800/80'
+                                }`}
+                              >
+                                <span>{ROLE_ICONS[r]}</span>
+                                <span>{t.roleLabels[r]}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {group.ids.map((r) => {
-                          const selected = domains.includes(r);
-                          return (
-                            <button
-                              key={r}
-                              type="button"
-                              onClick={() => toggleDomain(r)}
-                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition active:scale-[0.97] ${
-                                selected
-                                  ? 'border-sky-500 bg-sky-500 text-white shadow-sm shadow-sky-500/20'
-                                  : 'border-slate-200 bg-slate-50/80 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800/80'
-                              }`}
-                            >
-                              <span>{ROLE_ICONS[r]}</span>
-                              <span>{t.roleLabels[r]}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Use cases / Reasons */}
-              <div className="border-t border-slate-100 pt-5 dark:border-slate-800/80">
+              <div
+                className={
+                  isNoAi
+                    ? ''
+                    : 'border-t border-slate-100 pt-5 dark:border-slate-800/80'
+                }
+              >
                 <div className="mb-3 flex items-baseline justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     {isNoAi ? t.surveyStepSymptomsNoAi : t.surveyStepSymptomsAi}

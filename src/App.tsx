@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
   Columns2,
+  Info,
   PanelLeftClose,
   PanelLeftOpen,
   Sparkles,
@@ -12,7 +13,6 @@ import { APP_CONFIG } from '../shared/config';
 import {
   AI_SYMPTOMS,
   LEVEL_META,
-  NO_AI_REASONS,
   ROLES,
   ROLE_ICONS,
   SYMPTOM_ICONS,
@@ -64,10 +64,7 @@ export default function App() {
   });
   const [symptomFilter, setSymptomFilter] = useState<SymptomId | 'all'>(() => {
     const s = new URLSearchParams(window.location.search).get('case');
-    const valid =
-      s &&
-      ((AI_SYMPTOMS as readonly string[]).includes(s) ||
-        (NO_AI_REASONS as readonly string[]).includes(s));
+    const valid = s && (AI_SYMPTOMS as readonly string[]).includes(s);
     return valid ? (s as SymptomId) : 'all';
   });
 
@@ -113,6 +110,8 @@ export default function App() {
     return Boolean(sector && sector.length === 2);
   });
   const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
+  const [legendInfoOpen, setLegendInfoOpen] = useState(false);
+  const legendRef = useRef<HTMLDivElement | null>(null);
   const [report, setReport] = useState<FieldReportResponse | null>(null);
   const [reportJustSubmitted, setReportJustSubmitted] = useState(false);
 
@@ -316,6 +315,41 @@ export default function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
+  useEffect(() => {
+    if (!legendInfoOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (legendRef.current && !legendRef.current.contains(e.target as Node)) {
+        setLegendInfoOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLegendInfoOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [legendInfoOpen]);
+
+  const isFiltered = roleFilter !== 'all' || symptomFilter !== 'all';
+  const filterMetricLabel = t.filterMetricAiUsers;
+
+  const handleChangeRoleFilter = (nextRole: RoleId | 'all') => {
+    setRoleFilter(nextRole);
+    if (nextRole !== 'all') {
+      setSelectedCity(null);
+    }
+  };
+
+  const handleChangeSymptomFilter = (nextSymptom: SymptomId | 'all') => {
+    setSymptomFilter(nextSymptom);
+    if (nextSymptom !== 'all') {
+      setSelectedCity(null);
+    }
+  };
+
   const handleSelectCountry = (code: string | null) => {
     setSelectedCity(null);
     setSelectedCountry(code);
@@ -372,12 +406,13 @@ export default function App() {
           loading={loading}
           hasSubmitted={hasSubmitted}
           roleFilter={roleFilter}
-          onChangeRoleFilter={setRoleFilter}
+          onChangeRoleFilter={handleChangeRoleFilter}
           symptomFilter={symptomFilter}
-          onChangeSymptomFilter={setSymptomFilter}
+          onChangeSymptomFilter={handleChangeSymptomFilter}
           selectedCountry={selectedCountry}
           selectedCity={selectedCity}
           myLocation={myLocation}
+          myLevel={myProfile?.level ?? null}
           onSelectCountry={handleSelectCountry}
           onSelectCity={handleSelectCity}
           onOpenSurvey={() => setSurveyOpen(true)}
@@ -397,6 +432,8 @@ export default function App() {
             nowCountries={afterSnapshot?.countries}
             nowCities={afterSnapshot?.cities}
             isHistorical={compareOpen}
+            isFiltered={isFiltered}
+            filterMetricLabel={filterMetricLabel}
             splitCompare={compareOpen}
             beforePeriod={beforePeriod}
             afterPeriod={afterPeriod}
@@ -421,6 +458,7 @@ export default function App() {
             selectedCountry={selectedCountry}
             selectedCityKey={selectedCity?.key ?? null}
             myLocation={myLocation}
+            myLevel={myProfile?.level ?? null}
             focusTarget={focusTarget}
             onSelectCountry={(code) => handleSelectCountry(code)}
             onSelectCity={(city) => handleSelectCity(city)}
@@ -469,6 +507,9 @@ export default function App() {
                   >
                     <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{t.ctaReport}</span>
+                    <span className="hidden rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-bold sm:inline">
+                      {t.ctaReportBadge}
+                    </span>
                     <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                   </button>
                 </div>
@@ -506,7 +547,7 @@ export default function App() {
                 {roleFilter !== 'all' && (
                   <button
                     type="button"
-                    onClick={() => setRoleFilter('all')}
+                    onClick={() => handleChangeRoleFilter('all')}
                     className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-xl border border-sky-500/40 bg-white/95 px-3 text-xs font-bold text-slate-900 shadow-sm backdrop-blur-md transition hover:bg-sky-50 dark:bg-[#0d1526]/95 dark:text-white dark:hover:bg-sky-950/50"
                   >
                     <span>
@@ -519,7 +560,7 @@ export default function App() {
                 {symptomFilter !== 'all' && (
                   <button
                     type="button"
-                    onClick={() => setSymptomFilter('all')}
+                    onClick={() => handleChangeSymptomFilter('all')}
                     className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-xl border border-sky-500/40 bg-white/95 px-3 text-xs font-bold text-slate-900 shadow-sm backdrop-blur-md transition hover:bg-sky-50 dark:bg-[#0d1526]/95 dark:text-white dark:hover:bg-sky-950/50"
                   >
                     <span>
@@ -529,6 +570,10 @@ export default function App() {
                     <X className="h-3.5 w-3.5 text-sky-500" />
                   </button>
                 )}
+
+                <span className="pointer-events-none inline-flex h-8 items-center rounded-xl border border-slate-200/80 bg-white/85 px-2.5 text-[11px] font-semibold text-slate-500 shadow-xs backdrop-blur-md dark:border-slate-700/80 dark:bg-[#0d1526]/85 dark:text-slate-400">
+                  {filterMetricLabel}
+                </span>
               </div>
             )}
           </div>
@@ -574,51 +619,171 @@ export default function App() {
               )}
             </button>
 
-            <div className="pointer-events-auto flex h-9 max-w-full items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white/95 px-2.5 text-[11px] font-medium text-slate-600 shadow-sm backdrop-blur-md dark:border-slate-700/80 dark:bg-[#0d1526]/95 dark:text-slate-300 sm:gap-2.5 sm:px-3 sm:text-xs">
-              <span className="hidden font-bold text-slate-800 dark:text-slate-100 xl:inline">
-                {t.legendScaleLabel}
-              </span>
-              <span className="flex items-center gap-1" title={t.legendNoSignal}>
-                <span className="h-2.5 w-2.5 shrink-0 rounded border border-slate-300 bg-[#f8fafc] dark:border-slate-700 dark:bg-[#121b2d]" />
-                <span className="sm:hidden">{t.legendNoSignalShort}</span>
-                <span className="hidden sm:inline">{t.legendNoSignal}</span>
-              </span>
-              <span
-                className="flex items-center gap-1"
-                title={t.legendCalibrating}
-              >
-                <span className="h-2.5 w-2.5 shrink-0 rounded border border-sky-400/60 bg-sky-100 dark:bg-sky-500/25" />
-                <span className="sm:hidden">{t.legendCalibratingShort}</span>
-                <span className="hidden sm:inline">{t.legendCalibrating}</span>
-              </span>
-              <span
-                className="hidden items-center gap-1.5 sm:flex"
-                title={t.legendCities}
-              >
-                <span className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center">
-                  <span className="absolute h-2.5 w-2.5 rounded-full border border-emerald-500/50" />
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            <div ref={legendRef} className="pointer-events-auto relative">
+              <div className="flex h-9 max-w-full items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white/95 px-2.5 text-[11px] font-medium text-slate-600 shadow-sm backdrop-blur-md dark:border-slate-700/80 dark:bg-[#0d1526]/95 dark:text-slate-300 sm:gap-2.5 sm:px-3 sm:text-xs">
+                <span className="font-bold text-slate-800 dark:text-slate-100">
+                  {isFiltered ? t.legendFilterScaleLabel : t.legendScaleLabel}
                 </span>
-                <span>{t.legendCities}</span>
-              </span>
-              <span className="flex items-center gap-1.5 border-l border-slate-200 pl-2 dark:border-slate-700/80 sm:pl-2.5">
-                <span className="text-indigo-600 dark:text-indigo-400">
+                <span className="num-tabular text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
                   {t.legendLow}
                 </span>
                 <span
-                  className="flex items-center gap-1"
-                  title={`${t.legendScaleLabel} ${t.legendLow} → ${t.legendHigh}`}
+                  className="h-2.5 w-20 shrink-0 rounded-full sm:w-28"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, #4f46e5 0%, #0891b2 35%, #10b981 70%, #eab308 100%)',
+                  }}
+                  title={`${t.legendScaleLabel} ${t.legendLow} - ${t.legendHigh}`}
                   aria-hidden="true"
-                >
-                  <span className="h-2.5 w-2.5 rounded-[3px] bg-[#4f46e5]" />
-                  <span className="h-2.5 w-2.5 rounded-[3px] bg-[#0891b2]" />
-                  <span className="h-2.5 w-2.5 rounded-[3px] bg-[#10b981]" />
-                  <span className="h-2.5 w-2.5 rounded-[3px] bg-[#eab308]" />
-                </span>
-                <span className="text-amber-600 dark:text-yellow-400">
+                />
+                <span className="num-tabular text-[11px] font-semibold text-amber-600 dark:text-yellow-400">
                   {t.legendHigh}
                 </span>
-              </span>
+                <button
+                  type="button"
+                  onClick={() => setLegendInfoOpen((v) => !v)}
+                  aria-expanded={legendInfoOpen}
+                  aria-label={t.legendInfoTitle}
+                  title={t.legendInfoTitle}
+                  className={`ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition ${
+                    legendInfoOpen
+                      ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                      : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              {legendInfoOpen && (
+                <div className="absolute bottom-full right-0 z-30 mb-2 w-72 rounded-2xl border border-slate-200 bg-white/95 p-3.5 text-xs shadow-xl backdrop-blur-md dark:border-slate-700 dark:bg-[#0d1424]/95">
+                  <div className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    {t.legendInfoTitle}
+                  </div>
+
+                  {/* Continuous scale explanation */}
+                  <div className="mb-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                      <span className="text-indigo-600 dark:text-indigo-400">
+                        {t.legendLow}
+                      </span>
+                      <span
+                        className="h-2 flex-1 rounded-full"
+                        style={{
+                          background:
+                            'linear-gradient(90deg, #4f46e5 0%, #0891b2 35%, #10b981 70%, #eab308 100%)',
+                        }}
+                      />
+                      <span className="text-amber-600 dark:text-yellow-400">
+                        {t.legendHigh}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                      {t.legendScaleExplain}
+                    </p>
+                  </div>
+
+                  {/* Map symbols 1:1 with rendered map */}
+                  <div className="space-y-2.5 text-slate-700 dark:text-slate-200">
+                    <div className="flex items-start gap-2.5">
+                      <span className="mt-0.5 h-4 w-4 shrink-0 rounded border border-slate-300 bg-[#f8fafc] dark:border-slate-700 dark:bg-[#121b2d]" />
+                      <div className="min-w-0 leading-snug">
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {t.legendNoSignal}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {t.legendNoSignalDesc}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5">
+                      <span
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded border border-blue-400/60 dark:border-sky-400/50"
+                        style={{
+                          backgroundImage:
+                            theme === 'dark'
+                              ? 'repeating-linear-gradient(45deg, #17243b, #17243b 3px, rgba(56,189,248,0.45) 3px, rgba(56,189,248,0.45) 4.5px)'
+                              : 'repeating-linear-gradient(45deg, #eff6ff, #eff6ff 3px, rgba(59,130,246,0.45) 3px, rgba(59,130,246,0.45) 4.5px)',
+                        }}
+                      />
+                      <div className="min-w-0 leading-snug">
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {t.legendCalibrating}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {t.legendCalibratingDesc}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5">
+                      <svg
+                        viewBox="-7 -17 14 20"
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M 0 0 C -3.8 -4.2 -5.5 -7.0 -5.5 -9.5 A 5.5 5.5 0 1 1 5.5 -9.5 C 5.5 -7.0 3.8 -4.2 0 0 Z"
+                          fill="#10b981"
+                          stroke={theme === 'dark' ? '#ffffff' : '#0f172a'}
+                          strokeWidth="1.2"
+                          strokeLinejoin="round"
+                        />
+                        <circle
+                          cx="0"
+                          cy="-9.5"
+                          r="2"
+                          fill={theme === 'dark' ? '#0b1120' : '#ffffff'}
+                          fillOpacity="0.92"
+                        />
+                      </svg>
+                      <div className="min-w-0 leading-snug">
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {t.legendCities}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {t.legendCitiesDesc}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5">
+                      <svg
+                        viewBox="-16 -20 32 23"
+                        className="mt-0.5 h-4 w-5 shrink-0"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M -9 -18.5 H 9 A 6.25 6.25 0 0 1 9 -6 H 3.2 L 0 -2.5 L -3.2 -6 H -9 A 6.25 6.25 0 0 1 -9 -18.5 Z"
+                          fill={theme === 'dark' ? '#ffffff' : '#0f172a'}
+                          stroke={theme === 'dark' ? '#0f172a' : '#ffffff'}
+                          strokeOpacity="0.3"
+                          strokeWidth="0.9"
+                          strokeLinejoin="round"
+                        />
+                        <circle cx="-8.5" cy="-12.25" r="2.5" fill="#10b981" />
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r="1.9"
+                          fill="#10b981"
+                          stroke={theme === 'dark' ? '#ffffff' : '#0f172a'}
+                          strokeWidth="1"
+                        />
+                      </svg>
+                      <div className="min-w-0 leading-snug">
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {t.myLocationBadge}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {t.myLocationOnlyYou}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

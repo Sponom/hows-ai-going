@@ -11,6 +11,7 @@ import { zoom, zoomIdentity, type ZoomBehavior } from 'd3-zoom';
 import { feature } from 'topojson-client';
 import { Check, ChevronDown, ChevronsLeftRight, Globe, Minus, Plus } from 'lucide-react';
 import { NUMERIC_TO_ALPHA2 } from '../../shared/geo-codes';
+import { LEVEL_META, type UsageLevel } from '../../shared/taxonomy';
 import {
   HISTORY_PERIODS,
   type CityStat,
@@ -26,6 +27,7 @@ import {
   getCountryName,
   indexToColor,
 } from '../utils/format';
+import { LevelBreakdown } from './LevelBreakdown';
 import { Tooltip } from './Tooltip';
 
 interface PeriodSummary {
@@ -39,6 +41,8 @@ interface WorldRadarMapProps {
   nowCountries?: CountryStat[];
   nowCities?: CityStat[];
   isHistorical?: boolean;
+  isFiltered?: boolean;
+  filterMetricLabel?: string;
   splitCompare?: boolean;
   beforePeriod?: HistoryPeriod;
   afterPeriod?: HistoryPeriod;
@@ -49,6 +53,7 @@ interface WorldRadarMapProps {
   selectedCountry: string | null;
   selectedCityKey: string | null;
   myLocation: MySavedLocation | null;
+  myLevel?: UsageLevel | null;
   focusTarget: { lat: number; lng: number } | null;
   onSelectCountry: (countryCode: string) => void;
   onSelectCity: (city: CityStat) => void;
@@ -65,6 +70,7 @@ interface HoverState {
   subtitle: string;
   pct: number | null;
   nowPct?: number | null;
+  levelShares?: [number, number, number, number] | null;
   isMine: boolean;
 }
 
@@ -187,12 +193,32 @@ function formatCountriesShort(
   return template.replace('{n}', String(n));
 }
 
+function computeClipSvgX(
+  pct: number,
+  size: { w: number; h: number },
+): number {
+  const scale = Math.min(size.w / WIDTH, size.h / HEIGHT);
+  if (!Number.isFinite(scale) || scale <= 0) return WIDTH / 2;
+  const offsetX = (size.w - WIDTH * scale) / 2;
+  const screenX = size.w * (pct / 100);
+  return (screenX - offsetX) / scale;
+}
+
+function clampHoverPos(clientX: number, clientY: number) {
+  return {
+    left: Math.min(window.innerWidth - 280, clientX + 16),
+    top: Math.max(72, Math.min(window.innerHeight - 270, clientY - 16)),
+  };
+}
+
 export function WorldRadarMap({
   countries,
   cities,
   nowCountries,
   nowCities,
   isHistorical = false,
+  isFiltered = false,
+  filterMetricLabel,
   splitCompare = false,
   beforePeriod = '12m',
   afterPeriod = 'now',
@@ -203,6 +229,7 @@ export function WorldRadarMap({
   selectedCountry,
   selectedCityKey,
   myLocation,
+  myLevel = null,
   focusTarget,
   onSelectCountry,
   onSelectCity,
@@ -214,14 +241,35 @@ export function WorldRadarMap({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const transformRef = useRef({ x: 0, y: 0, k: 1 });
+  const lastScaleRef = useRef(1);
   const animFrameRef = useRef<number | null>(null);
-  const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 });
+  const baseZoomGroupRef = useRef<SVGGElement | null>(null);
+  const pastZoomGroupRef = useRef<SVGGElement | null>(null);
+  const cityLayerRef = useRef<SVGGElement | null>(null);
+  const hatchDarkRef = useRef<SVGPatternElement | null>(null);
+  const hatchLightRef = useRef<SVGPatternElement | null>(null);
+  const disputedDarkRef = useRef<SVGPatternElement | null>(null);
+  const disputedLightRef = useRef<SVGPatternElement | null>(null);
+  const zoomFlagsRef = useRef({
+    canZoomIn: true,
+    canZoomOut: false,
+    canReset: false,
+  });
+  const [zoomFlags, setZoomFlags] = useState(zoomFlagsRef.current);
+
+  const hoverKeyRef = useRef<string | null>(null);
+  const hoverBoxRef = useRef<HTMLDivElement | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
 
   // Split-curtain state (percentage 8..92 of container width)
   const [splitPct, setSplitPct] = useState(50);
+  const splitPctRef = useRef(50);
+  const clipRectRef = useRef<SVGRectElement | null>(null);
+  const dividerRef = useRef<HTMLDivElement | null>(null);
+  const pillsAnchorRef = useRef<HTMLDivElement | null>(null);
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [containerSize, setContainerSize] = useState({ w: WIDTH, h: HEIGHT });
+  const containerSizeRef = useRef({ w: WIDTH, h: HEIGHT });
   const [openSideMenu, setOpenSideMenu] = useState<'before' | 'after' | null>(null);
   const leftPillRef = useRef<HTMLDivElement | null>(null);
   const rightPillRef = useRef<HTMLDivElement | null>(null);
@@ -264,7 +312,9 @@ export function WorldRadarMap({
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setContainerSize({ w: rect.width, h: rect.height });
+        const next = { w: rect.width, h: rect.height };
+        containerSizeRef.current = next;
+        setContainerSize(next);
       }
     };
     updateSize();
@@ -273,13 +323,51 @@ export function WorldRadarMap({
     return () => ro.disconnect();
   }, []);
 
-  const clipSvgX = useMemo(() => {
-    const scale = Math.min(containerSize.w / WIDTH, containerSize.h / HEIGHT);
-    if (!Number.isFinite(scale) || scale <= 0) return WIDTH / 2;
-    const offsetX = (containerSize.w - WIDTH * scale) / 2;
-    const screenX = containerSize.w * (splitPct / 100);
-    return (screenX - offsetX) / scale;
-  }, [containerSize, splitPct]);
+  const clipSvgX = useMemo(
+    () => computeClipSvgX(splitPct, containerSize),
+    [containerSize, splitPct],
+  );
+
+  const applyDomTransform = (x: number, y: number, k: number) => {
+    const tf = `translate(${x},${y}) scale(${k})`;
+    baseZoomGroupRef.current?.setAttribute('transform', tf);
+    pastZoomGroupRef.current?.setAttribute('transform', tf);
+
+    if (k !== lastScaleRef.current) {
+      lastScaleRef.current = k;
+      const patScale = 1 / Math.sqrt(k);
+      const posRot = `rotate(45) scale(${patScale})`;
+      const negRot = `rotate(-45) scale(${patScale})`;
+      hatchDarkRef.current?.setAttribute('patternTransform', posRot);
+      hatchLightRef.current?.setAttribute('patternTransform', posRot);
+      disputedDarkRef.current?.setAttribute('patternTransform', negRot);
+      disputedLightRef.current?.setAttribute('patternTransform', negRot);
+
+      if (cityLayerRef.current) {
+        const pinScale = Math.pow(k, 0.72);
+        const nodes =
+          cityLayerRef.current.querySelectorAll<SVGGElement>('[data-city-pin]');
+        for (const node of nodes) {
+          const baseSize = Number(node.getAttribute('data-city-pin')) || 0.9;
+          node.setAttribute('transform', `scale(${baseSize / pinScale})`);
+        }
+      }
+    }
+
+    const canZoomIn = k < MAX_ZOOM - 0.05;
+    const canZoomOut = k > 1.01;
+    const canReset = k > 1.01 || Math.abs(x) >= 2 || Math.abs(y) >= 2;
+    const prev = zoomFlagsRef.current;
+    if (
+      prev.canZoomIn !== canZoomIn ||
+      prev.canZoomOut !== canZoomOut ||
+      prev.canReset !== canReset
+    ) {
+      const next = { canZoomIn, canZoomOut, canReset };
+      zoomFlagsRef.current = next;
+      setZoomFlags(next);
+    }
+  };
 
   const animateToTransform = (
     target: { x: number; y: number; k: number },
@@ -367,7 +455,7 @@ export function WorldRadarMap({
       .on('zoom', (event) => {
         const { x, y, k } = event.transform;
         transformRef.current = { x, y, k };
-        setTransform({ x, y, k });
+        applyDomTransform(x, y, k);
       });
 
     svg.call(behavior);
@@ -453,18 +541,46 @@ export function WorldRadarMap({
 
   const updatePointerPos = (
     e: React.MouseEvent,
+    hoverKey: string,
     payload: Omit<HoverState, 'x' | 'y'>,
   ) => {
+    if (hoverKeyRef.current === hoverKey && hoverBoxRef.current) {
+      const { left, top } = clampHoverPos(e.clientX, e.clientY);
+      hoverBoxRef.current.style.left = `${left}px`;
+      hoverBoxRef.current.style.top = `${top}px`;
+      return;
+    }
+    hoverKeyRef.current = hoverKey;
     setHover({ x: e.clientX, y: e.clientY, ...payload });
   };
 
-  const updateSplitFromClientX = (clientX: number) => {
+  const clearHover = () => {
+    hoverKeyRef.current = null;
+    setHover(null);
+  };
+
+  const onSelectCountryRef = useRef(onSelectCountry);
+  onSelectCountryRef.current = onSelectCountry;
+  const updatePointerPosRef = useRef(updatePointerPos);
+  updatePointerPosRef.current = updatePointerPos;
+
+  const updateSplitFromClientX = (clientX: number, commit = false) => {
     const el = containerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const pct = ((clientX - rect.left) / rect.width) * 100;
-    setSplitPct(Math.max(8, Math.min(92, pct)));
+    const pct = Math.max(8, Math.min(92, ((clientX - rect.left) / rect.width) * 100));
+    splitPctRef.current = pct;
+    const svgW = Math.max(
+      0,
+      computeClipSvgX(pct, containerSizeRef.current) + 5000,
+    );
+    clipRectRef.current?.setAttribute('width', String(svgW));
+    if (dividerRef.current) dividerRef.current.style.left = `${pct}%`;
+    if (pillsAnchorRef.current) pillsAnchorRef.current.style.left = `${pct}%`;
+    if (commit) {
+      setSplitPct(pct);
+    }
   };
 
   const hatchId = isDark ? 'calibrating-hatch-dark' : 'calibrating-hatch-light';
@@ -484,8 +600,12 @@ export function WorldRadarMap({
         fill = `url(#${hatchId})`;
         stroke = isDark ? 'rgba(56, 189, 248, 0.4)' : '#60a5fa';
       } else {
-        // Color directly by aiUserShare so map fill matches the exact % shown in sidebar & tooltips
-        fill = indexToColor(stat.aiUserShare);
+        // Color directly by active share so map fill matches the exact % shown in sidebar & tooltips
+        const metric =
+          isFiltered && stat.filterShare !== undefined
+            ? stat.filterShare
+            : stat.aiUserShare;
+        fill = indexToColor(metric);
         fillOpacity = isDark
           ? stat.strength === 2
             ? 0.82
@@ -498,7 +618,7 @@ export function WorldRadarMap({
     }
 
     if (isMyCountry && !myLocation?.cityName) {
-      stroke = '#facc15';
+      stroke = isDark ? '#e0f2fe' : '#0284c7';
     }
 
     if (isSelected) {
@@ -512,113 +632,334 @@ export function WorldRadarMap({
   const baseCountryMap = showSplit ? nowCountryMap : countryMap;
   const baseCities = showSplit ? (nowCities ?? cities) : cities;
 
-  const renderCityLayer = (cityList: CityStat[], interactive: boolean) => {
-    if (!projection) return null;
+  const onSelectCityRef = useRef(onSelectCity);
+  onSelectCityRef.current = onSelectCity;
+
+  const baseCountriesLayer = useMemo(() => {
+    if (featurePaths.length === 0) return null;
     return (
-      <g pointerEvents={interactive ? undefined : 'none'}>
-        {cityList.map((city) => {
+      <g>
+        {featurePaths.map(({ key, alpha2, d }) => {
+          const { stat, isSelected, isMyCountry, fill, fillOpacity, stroke } =
+            getCountryStyle(alpha2, baseCountryMap);
+          const pastStat = alpha2 ? countryMap.get(alpha2) : undefined;
+          const nowStat = alpha2 ? nowCountryMap.get(alpha2) : undefined;
+
+          return (
+            <path
+              key={key}
+              d={d}
+              fill={fill}
+              fillOpacity={fillOpacity}
+              stroke={stroke}
+              strokeWidth={
+                isSelected
+                  ? 1.8
+                  : isMyCountry && !myLocation?.cityName
+                    ? 1.8
+                    : 0.75
+              }
+              vectorEffect="non-scaling-stroke"
+              className="transition-[fill,fill-opacity] duration-300 hover:brightness-110"
+              style={{ cursor: alpha2 ? 'pointer' : 'default' }}
+              onClick={() => {
+                if (alpha2) onSelectCountryRef.current(alpha2);
+              }}
+              onMouseMove={(e) => {
+                if (!alpha2) return;
+                const name = getCountryName(alpha2, locale);
+                const displayStat = isHistorical ? pastStat : stat;
+                const strength = displayStat?.strength ?? 0;
+                const visibleCount = displayStat
+                  ? formatVisibleCount(displayStat.count, locale, t.votesCount)
+                  : null;
+                const subtitle =
+                  strength === 0
+                    ? t.legendNoSignal
+                    : strength === 1
+                      ? t.legendCalibrating
+                      : visibleCount ?? t.signalStrengthLabels[strength];
+
+                updatePointerPosRef.current(e, `country-${alpha2}`, {
+                  title: name,
+                  flag: countryCodeToFlag(alpha2),
+                  subtitle,
+                  pct:
+                    displayStat && displayStat.strength >= 2
+                      ? isFiltered && displayStat.filterShare !== undefined
+                        ? displayStat.filterShare
+                        : displayStat.aiUserShare
+                      : null,
+                  nowPct:
+                    isHistorical && nowStat && nowStat.strength >= 2
+                      ? nowStat.aiUserShare
+                      : null,
+                  levelShares: isFiltered
+                    ? null
+                    : displayStat && displayStat.strength >= 2
+                      ? displayStat.levelShares
+                      : null,
+                  isMine: isMyCountry,
+                });
+              }}
+              onMouseLeave={clearHover}
+            />
+          );
+        })}
+      </g>
+    );
+  }, [
+    featurePaths,
+    baseCountryMap,
+    countryMap,
+    nowCountryMap,
+    isHistorical,
+    isFiltered,
+    selectedCountry,
+    myLocation,
+    isDark,
+    hatchId,
+    locale,
+    t,
+  ]);
+
+  const pastCountriesLayer = useMemo(() => {
+    if (!showSplit || featurePaths.length === 0) return null;
+    return (
+      <g>
+        {featurePaths.map(({ key, alpha2, d }) => {
+          const { isSelected, isMyCountry, fill, fillOpacity, stroke } =
+            getCountryStyle(alpha2, countryMap);
+          return (
+            <path
+              key={`past-${key}`}
+              d={d}
+              fill={fill}
+              fillOpacity={fillOpacity}
+              stroke={stroke}
+              strokeWidth={
+                isSelected
+                  ? 1.8
+                  : isMyCountry && !myLocation?.cityName
+                    ? 1.4
+                    : 0.75
+              }
+              vectorEffect="non-scaling-stroke"
+            />
+          );
+        })}
+      </g>
+    );
+  }, [
+    showSplit,
+    featurePaths,
+    countryMap,
+    selectedCountry,
+    myLocation,
+    isDark,
+    hatchId,
+    isFiltered,
+  ]);
+
+  const disputedLayer = useMemo(() => {
+    if (disputedPaths.length === 0) return null;
+    return (
+      <g>
+        {disputedPaths.map(({ key, d }) => (
+          <path
+            key={key}
+            d={d}
+            fill={`url(#${disputedHatchId})`}
+            stroke={isDark ? '#94a3b8' : '#64748b'}
+            strokeOpacity={isDark ? 0.65 : 0.7}
+            strokeWidth={0.9}
+            strokeDasharray="2.6 2"
+            vectorEffect="non-scaling-stroke"
+            style={{ cursor: 'default' }}
+            onMouseMove={(e) => {
+              e.stopPropagation();
+              updatePointerPosRef.current(e, `disputed-${key}`, {
+                title: t.disputedTerritory,
+                flag: '🗺️',
+                subtitle: '',
+                pct: null,
+                isMine: false,
+              });
+            }}
+            onMouseLeave={clearHover}
+          />
+        ))}
+      </g>
+    );
+  }, [disputedPaths, disputedHatchId, isDark, t.disputedTerritory]);
+
+  const pastDisputedLayer = useMemo(() => {
+    if (!showSplit || disputedPaths.length === 0) return null;
+    return (
+      <g>
+        {disputedPaths.map(({ key, d }) => (
+          <path
+            key={`past-${key}`}
+            d={d}
+            fill={`url(#${disputedHatchId})`}
+            stroke={isDark ? '#94a3b8' : '#64748b'}
+            strokeOpacity={isDark ? 0.65 : 0.7}
+            strokeWidth={0.9}
+            strokeDasharray="2.6 2"
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+      </g>
+    );
+  }, [showSplit, disputedPaths, disputedHatchId, isDark]);
+
+  const cityPinsLayer = useMemo(() => {
+    if (!projection || showSplit || isFiltered) return null;
+    const isMineCheck = (city: CityStat) =>
+      Boolean(
+        myLocation?.cityName &&
+          myLocation.countryCode === city.countryCode &&
+          myLocation.cityName.toLowerCase() === city.cityName.toLowerCase(),
+      );
+    const orderedCities = [...baseCities].sort((a, b) => {
+      const aRank = isMineCheck(a) ? 2 : selectedCityKey === a.key ? 1 : 0;
+      const bRank = isMineCheck(b) ? 2 : selectedCityKey === b.key ? 1 : 0;
+      return aRank - bRank;
+    });
+    const myBadgeWidth = Math.max(28, t.myLocationBadge.length * 4.5 + 15);
+    const halfW = myBadgeWidth / 2;
+    const rCap = 6.25;
+    const straightHalf = Math.max(2, halfW - rCap);
+    const calloutPath = `M ${-straightHalf} -18.5 H ${straightHalf} A ${rCap} ${rCap} 0 0 1 ${straightHalf} -6 H 3.2 L 0 -2.5 L -3.2 -6 H ${-straightHalf} A ${rCap} ${rCap} 0 0 1 ${-straightHalf} -18.5 Z`;
+    const pinScale = Math.pow(transformRef.current.k, 0.72);
+
+    return (
+      <g ref={cityLayerRef}>
+        {orderedCities.map((city) => {
           if (city.lat === null || city.lng === null) return null;
           const pt = projection([city.lng, city.lat]);
-        if (!pt) return null;
-        const [cx, cy] = pt;
-        const isSelected = selectedCityKey === city.key;
-        const isMyCity = Boolean(
-          myLocation?.cityName &&
-            myLocation.countryCode === city.countryCode &&
-            myLocation.cityName.toLowerCase() === city.cityName.toLowerCase(),
-        );
-        const baseRadius =
-          city.strength === 3 ? 5.6 : city.strength === 2 ? 4.4 : 3.4;
-        const pinScale = Math.pow(transform.k, 0.72);
-        const r = (isSelected || isMyCity ? baseRadius + 1.8 : baseRadius) / pinScale;
-        const color =
-          city.strength >= 2 ? indexToColor(city.aiUserShare) : '#38bdf8';
+          if (!pt) return null;
+          const [cx, cy] = pt;
+          const isSelected = selectedCityKey === city.key;
+          const isMyCity = isMineCheck(city);
+          const pinSize =
+            (city.strength === 3 ? 1.05 : city.strength === 2 ? 0.9 : 0.78) +
+            (isSelected || isMyCity ? 0.22 : 0);
+          const s = pinSize / pinScale;
+          const color =
+            city.strength >= 2 ? indexToColor(city.aiUserShare) : '#38bdf8';
 
-        return (
-          <g
-            key={`${interactive ? 'base' : 'past'}-${city.key}`}
-            transform={`translate(${cx},${cy})`}
-            style={{ cursor: interactive ? 'pointer' : 'default' }}
-            onClick={
-              interactive
-                ? (e) => {
-                    e.stopPropagation();
-                    onSelectCity(city);
-                  }
-                : undefined
-            }
-            onMouseMove={
-              interactive
-                ? (e) => {
-                    e.stopPropagation();
-                    const visibleCount = formatVisibleCount(
-                      city.count,
-                      locale,
-                      t.votesCount,
-                    );
-                    const subtitle =
-                      city.strength === 1
-                        ? `${getCountryName(city.countryCode, locale)} · ${t.legendCalibrating}`
-                        : `${getCountryName(city.countryCode, locale)} · ${visibleCount ?? t.signalStrengthLabels[city.strength]}`;
-                    updatePointerPos(e, {
-                      title: getCityDisplayName(
-                        city.cityName,
-                        city.countryCode,
-                        locale,
-                      ),
-                      flag: countryCodeToFlag(city.countryCode),
-                      subtitle,
-                      pct: city.strength >= 2 ? city.aiUserShare : null,
-                      isMine: isMyCity,
-                    });
-                  }
-                : undefined
-            }
-            onMouseLeave={interactive ? () => setHover(null) : undefined}
-          >
-            {isMyCity && (
-              <circle
-                r={r * 1.9}
-                fill="none"
-                stroke="#facc15"
-                strokeWidth={1.8 / Math.sqrt(transform.k)}
-                strokeDasharray={`${2.5 / Math.sqrt(transform.k)} ${2 / Math.sqrt(transform.k)}`}
-                pointerEvents="none"
-              />
-            )}
-            {(city.strength >= 2 || isSelected || isMyCity) && (
-              <circle
-                r={r * 1.25}
-                fill="none"
-                stroke={isMyCity ? '#facc15' : color}
-                strokeWidth={1.3 / Math.sqrt(transform.k)}
-                className="beacon-pulse"
-                pointerEvents="none"
-              />
-            )}
-            <circle
-              r={r}
-              fill={color}
-              stroke={
-                isMyCity
-                  ? '#facc15'
-                  : isSelected
-                    ? isDark
-                      ? '#ffffff'
-                      : '#0f172a'
-                    : isDark
-                      ? '#ffffff'
-                      : '#0f172a'
-              }
-              strokeOpacity={isDark || isMyCity || isSelected ? 1 : 0.45}
-              strokeWidth={(isMyCity ? 2 : 1.35) / Math.sqrt(transform.k)}
-            />
-          </g>
-        );
-      })}
-    </g>
+          return (
+            <g
+              key={`base-${city.key}`}
+              transform={`translate(${cx},${cy})`}
+              style={{ cursor: 'pointer' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectCityRef.current(city);
+              }}
+              onMouseMove={(e) => {
+                e.stopPropagation();
+                const visibleCount = formatVisibleCount(
+                  city.count,
+                  locale,
+                  t.votesCount,
+                );
+                const subtitle =
+                  city.strength === 1
+                    ? `${getCountryName(city.countryCode, locale)} · ${t.legendCalibrating}`
+                    : `${getCountryName(city.countryCode, locale)} · ${visibleCount ?? t.signalStrengthLabels[city.strength]}`;
+                updatePointerPosRef.current(e, `city-${city.key}`, {
+                  title: getCityDisplayName(
+                    city.cityName,
+                    city.countryCode,
+                    locale,
+                  ),
+                  flag: countryCodeToFlag(city.countryCode),
+                  subtitle,
+                  pct: city.strength >= 2 ? city.aiUserShare : null,
+                  levelShares: city.strength >= 2 ? city.levelShares : null,
+                  isMine: isMyCity,
+                });
+              }}
+              onMouseLeave={clearHover}
+            >
+              <g data-city-pin={pinSize} transform={`scale(${s})`}>
+                {isMyCity ? (
+                  <>
+                    <path
+                      d={calloutPath}
+                      fill={isDark ? '#ffffff' : '#0f172a'}
+                      stroke={isDark ? '#0f172a' : '#ffffff'}
+                      strokeOpacity="0.3"
+                      strokeWidth="0.9"
+                      strokeLinejoin="round"
+                    />
+                    <circle
+                      cx={-halfW + 6.2}
+                      cy={-12.25}
+                      r="2.4"
+                      fill={color}
+                      pointerEvents="none"
+                    />
+                    <text
+                      x="3.4"
+                      y="-10"
+                      textAnchor="middle"
+                      fontSize="6.8"
+                      fontWeight="700"
+                      fill={isDark ? '#0f172a' : '#ffffff'}
+                      pointerEvents="none"
+                    >
+                      {t.myLocationBadge}
+                    </text>
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="1.9"
+                      fill={color}
+                      stroke={isDark ? '#ffffff' : '#0f172a'}
+                      strokeWidth="1"
+                      pointerEvents="none"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <path
+                      d="M 0 0 C -3.8 -4.2 -5.5 -7.0 -5.5 -9.5 A 5.5 5.5 0 1 1 5.5 -9.5 C 5.5 -7.0 3.8 -4.2 0 0 Z"
+                      fill={color}
+                      stroke={isDark ? '#ffffff' : '#0f172a'}
+                      strokeOpacity={isDark || isSelected ? 1 : 0.65}
+                      strokeWidth={isSelected ? 1.8 : 1.1}
+                      strokeLinejoin="round"
+                    />
+                    <circle
+                      cx="0"
+                      cy="-9.5"
+                      r="2"
+                      fill={isDark ? '#0b1120' : '#ffffff'}
+                      fillOpacity="0.92"
+                      pointerEvents="none"
+                    />
+                  </>
+                )}
+              </g>
+            </g>
+          );
+        })}
+      </g>
     );
-  };
+  }, [
+    projection,
+    showSplit,
+    isFiltered,
+    baseCities,
+    selectedCityKey,
+    myLocation,
+    isDark,
+    locale,
+    t,
+  ]);
 
   return (
     <div
@@ -645,11 +986,12 @@ export function WorldRadarMap({
       >
         <defs>
           <pattern
+            ref={hatchDarkRef}
             id="calibrating-hatch-dark"
             width="7"
             height="7"
             patternUnits="userSpaceOnUse"
-            patternTransform={`rotate(45) scale(${1 / Math.sqrt(transform.k)})`}
+            patternTransform={`rotate(45) scale(${1 / Math.sqrt(transformRef.current.k)})`}
           >
             <rect width="7" height="7" fill="#17243b" />
             <line
@@ -663,11 +1005,12 @@ export function WorldRadarMap({
             />
           </pattern>
           <pattern
+            ref={hatchLightRef}
             id="calibrating-hatch-light"
             width="7"
             height="7"
             patternUnits="userSpaceOnUse"
-            patternTransform={`rotate(45) scale(${1 / Math.sqrt(transform.k)})`}
+            patternTransform={`rotate(45) scale(${1 / Math.sqrt(transformRef.current.k)})`}
           >
             <rect width="7" height="7" fill="#eff6ff" />
             <line
@@ -681,11 +1024,12 @@ export function WorldRadarMap({
             />
           </pattern>
           <pattern
+            ref={disputedDarkRef}
             id="disputed-hatch-dark"
             width="6"
             height="6"
             patternUnits="userSpaceOnUse"
-            patternTransform={`rotate(-45) scale(${1 / Math.sqrt(transform.k)})`}
+            patternTransform={`rotate(-45) scale(${1 / Math.sqrt(transformRef.current.k)})`}
           >
             <rect width="6" height="6" fill="#182235" />
             <line
@@ -699,11 +1043,12 @@ export function WorldRadarMap({
             />
           </pattern>
           <pattern
+            ref={disputedLightRef}
             id="disputed-hatch-light"
             width="6"
             height="6"
             patternUnits="userSpaceOnUse"
-            patternTransform={`rotate(-45) scale(${1 / Math.sqrt(transform.k)})`}
+            patternTransform={`rotate(-45) scale(${1 / Math.sqrt(transformRef.current.k)})`}
           >
             <rect width="6" height="6" fill="#e2e8f0" />
             <line
@@ -719,6 +1064,7 @@ export function WorldRadarMap({
           {showSplit && (
             <clipPath id="map-split-before">
               <rect
+                ref={clipRectRef}
                 x={-5000}
                 y={-5000}
                 width={Math.max(0, clipSvgX + 5000)}
@@ -730,141 +1076,23 @@ export function WorldRadarMap({
 
         {/* Primary interactive layer (Now in split mode, or Active Period in timeline mode) */}
         <g
-          transform={`translate(${transform.x},${transform.y}) scale(${transform.k})`}
+          ref={baseZoomGroupRef}
+          transform={`translate(${transformRef.current.x},${transformRef.current.y}) scale(${transformRef.current.k})`}
         >
-          <g>
-            {featurePaths.map(({ key, alpha2, d }) => {
-              const { stat, isSelected, isMyCountry, fill, fillOpacity, stroke } =
-                getCountryStyle(alpha2, baseCountryMap);
-              const pastStat = alpha2 ? countryMap.get(alpha2) : undefined;
-              const nowStat = alpha2 ? nowCountryMap.get(alpha2) : undefined;
-
-              return (
-                <path
-                  key={key}
-                  d={d}
-                  fill={fill}
-                  fillOpacity={fillOpacity}
-                  stroke={stroke}
-                  strokeWidth={
-                    (isSelected
-                      ? 1.8
-                      : isMyCountry && !myLocation?.cityName
-                        ? 1.4
-                        : 0.75) / transform.k
-                  }
-                  className="transition-[fill,fill-opacity] duration-300 hover:brightness-110"
-                  style={{ cursor: alpha2 ? 'pointer' : 'default' }}
-                  onClick={() => {
-                    if (alpha2) onSelectCountry(alpha2);
-                  }}
-                  onMouseMove={(e) => {
-                    if (!alpha2) return;
-                    const name = getCountryName(alpha2, locale);
-                    const displayStat = isHistorical ? pastStat : stat;
-                    const strength = displayStat?.strength ?? 0;
-                    const visibleCount = displayStat
-                      ? formatVisibleCount(displayStat.count, locale, t.votesCount)
-                      : null;
-                    const subtitle =
-                      strength === 0
-                        ? t.legendNoSignal
-                        : strength === 1
-                          ? t.legendCalibrating
-                          : visibleCount ?? t.signalStrengthLabels[strength];
-
-                    updatePointerPos(e, {
-                      title: name,
-                      flag: countryCodeToFlag(alpha2),
-                      subtitle,
-                      pct:
-                        displayStat && displayStat.strength >= 2
-                          ? displayStat.aiUserShare
-                          : null,
-                      nowPct:
-                        isHistorical && nowStat && nowStat.strength >= 2
-                          ? nowStat.aiUserShare
-                          : null,
-                      isMine: isMyCountry,
-                    });
-                  }}
-                  onMouseLeave={() => setHover(null)}
-                />
-              );
-            })}
-          </g>
-
-          {/* Neutral disputed territories overlay (dashed borders, never colored as either claimant) */}
-          <g>
-            {disputedPaths.map(({ key, d }) => (
-              <path
-                key={key}
-                d={d}
-                fill={`url(#${disputedHatchId})`}
-                stroke={isDark ? '#94a3b8' : '#64748b'}
-                strokeOpacity={isDark ? 0.65 : 0.7}
-                strokeWidth={0.9 / transform.k}
-                strokeDasharray={`${2.6 / transform.k} ${2 / transform.k}`}
-                style={{ cursor: 'default' }}
-                onMouseMove={(e) => {
-                  e.stopPropagation();
-                  updatePointerPos(e, {
-                    title: t.disputedTerritory,
-                    flag: '🗺️',
-                    subtitle: '',
-                    pct: null,
-                    isMine: false,
-                  });
-                }}
-                onMouseLeave={() => setHover(null)}
-              />
-            ))}
-          </g>
-
-          {!showSplit && renderCityLayer(baseCities, true)}
+          {baseCountriesLayer}
+          {disputedLayer}
+          {cityPinsLayer}
         </g>
 
-        {/* Visual Before/After Split-Curtain Left Overlay ("Before" state — country fills only, no city dots) */}
+        {/* Visual Before/After Split-Curtain Left Overlay ("Before" state - country fills only, no city dots) */}
         {showSplit && (
           <g clipPath="url(#map-split-before)" pointerEvents="none">
             <g
-              transform={`translate(${transform.x},${transform.y}) scale(${transform.k})`}
+              ref={pastZoomGroupRef}
+              transform={`translate(${transformRef.current.x},${transformRef.current.y}) scale(${transformRef.current.k})`}
             >
-              <g>
-                {featurePaths.map(({ key, alpha2, d }) => {
-                  const { isSelected, isMyCountry, fill, fillOpacity, stroke } =
-                    getCountryStyle(alpha2, countryMap);
-                  return (
-                    <path
-                      key={`past-${key}`}
-                      d={d}
-                      fill={fill}
-                      fillOpacity={fillOpacity}
-                      stroke={stroke}
-                      strokeWidth={
-                        (isSelected
-                          ? 1.8
-                          : isMyCountry && !myLocation?.cityName
-                            ? 1.4
-                            : 0.75) / transform.k
-                      }
-                    />
-                  );
-                })}
-              </g>
-              <g>
-                {disputedPaths.map(({ key, d }) => (
-                  <path
-                    key={`past-${key}`}
-                    d={d}
-                    fill={`url(#${disputedHatchId})`}
-                    stroke={isDark ? '#94a3b8' : '#64748b'}
-                    strokeOpacity={isDark ? 0.65 : 0.7}
-                    strokeWidth={0.9 / transform.k}
-                    strokeDasharray={`${2.6 / transform.k} ${2 / transform.k}`}
-                  />
-                ))}
-              </g>
+              {pastCountriesLayer}
+              {pastDisputedLayer}
             </g>
           </g>
         )}
@@ -885,11 +1113,17 @@ export function WorldRadarMap({
         const afterIndex = HISTORY_PERIODS.indexOf(afterPeriod);
         const beforeOptions: HistoryPeriod[] = ['12m', '6m', '3m'];
         const afterOptions: HistoryPeriod[] = ['6m', '3m', 'now'];
+        const showCountryCounts = Boolean(
+          beforeSummary &&
+            afterSummary &&
+            beforeSummary.countries !== afterSummary.countries,
+        );
 
         return (
           <>
             {/* Draggable vertical curtain divider */}
             <div
+              ref={dividerRef}
               role="slider"
               tabIndex={0}
               aria-label={t.timelineSplitHint}
@@ -897,28 +1131,40 @@ export function WorldRadarMap({
               aria-valuemax={92}
               aria-valuenow={Math.round(splitPct)}
               onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft') setSplitPct((v) => Math.max(8, v - 4));
-                if (e.key === 'ArrowRight') setSplitPct((v) => Math.min(92, v + 4));
+                if (e.key === 'ArrowLeft') {
+                  const next = Math.max(8, splitPctRef.current - 4);
+                  splitPctRef.current = next;
+                  setSplitPct(next);
+                }
+                if (e.key === 'ArrowRight') {
+                  const next = Math.min(92, splitPctRef.current + 4);
+                  splitPctRef.current = next;
+                  setSplitPct(next);
+                }
               }}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 setOpenSideMenu(null);
                 (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
                 setDraggingSplit(true);
-                updateSplitFromClientX(e.clientX);
+                updateSplitFromClientX(e.clientX, false);
               }}
               onPointerMove={(e) => {
                 if (!draggingSplit) return;
                 e.stopPropagation();
-                updateSplitFromClientX(e.clientX);
+                updateSplitFromClientX(e.clientX, false);
               }}
               onPointerUp={(e) => {
                 if (!draggingSplit) return;
                 e.stopPropagation();
+                updateSplitFromClientX(e.clientX, true);
                 setDraggingSplit(false);
               }}
-              onPointerCancel={() => setDraggingSplit(false)}
-              style={{ left: `${splitPct}%` }}
+              onPointerCancel={() => {
+                setSplitPct(splitPctRef.current);
+                setDraggingSplit(false);
+              }}
+              style={{ left: `${splitPctRef.current}%` }}
               className="group absolute inset-y-0 z-10 -ml-4 flex w-8 cursor-ew-resize touch-none items-center justify-center"
             >
               {/* Subtle vertical hairline */}
@@ -935,7 +1181,8 @@ export function WorldRadarMap({
 
             {/* Period selectors anchored right alongside the drag handle */}
             <div
-              style={{ left: `${splitPct}%` }}
+              ref={pillsAnchorRef}
+              style={{ left: `${splitPctRef.current}%` }}
               className="pointer-events-none absolute top-1/2 z-20 -translate-y-1/2"
             >
               {/* Left "Before" selector */}
@@ -1010,7 +1257,7 @@ export function WorldRadarMap({
                   )}
                 </div>
 
-                {beforeSummary && (
+                {beforeSummary && (showCountryCounts || beforeSummary.aiShare !== null) && (
                   <div
                     className={`pointer-events-none absolute right-0 top-full mt-1 whitespace-nowrap rounded-lg bg-white/85 px-2 py-0.5 text-[11px] font-semibold text-slate-600 shadow-xs backdrop-blur-sm transition-opacity duration-150 dark:bg-[#0d1526]/85 dark:text-slate-300 ${
                       draggingSplit || openSideMenu === 'before'
@@ -1018,16 +1265,18 @@ export function WorldRadarMap({
                         : 'opacity-100'
                     }`}
                   >
-                    <span className="num-tabular">
-                      {formatCountriesShort(
-                        beforeSummary.countries,
-                        locale,
-                        t.timelineCountriesShort,
-                      )}
-                    </span>
+                    {showCountryCounts && (
+                      <span className="num-tabular">
+                        {formatCountriesShort(
+                          beforeSummary.countries,
+                          locale,
+                          t.timelineCountriesShort,
+                        )}
+                      </span>
+                    )}
                     {beforeSummary.aiShare !== null && (
                       <>
-                        <span className="mx-1.5 opacity-40">·</span>
+                        {showCountryCounts && <span className="mx-1.5 opacity-40">·</span>}
                         <span
                           className="num-tabular font-bold"
                           style={{ color: indexToColor(beforeSummary.aiShare) }}
@@ -1121,7 +1370,7 @@ export function WorldRadarMap({
                   )}
                 </div>
 
-                {afterSummary && (
+                {afterSummary && (showCountryCounts || afterSummary.aiShare !== null) && (
                   <div
                     className={`pointer-events-none absolute left-0 top-full mt-1 whitespace-nowrap rounded-lg bg-white/85 px-2 py-0.5 text-[11px] font-semibold text-slate-600 shadow-xs backdrop-blur-sm transition-opacity duration-150 dark:bg-[#0d1526]/85 dark:text-slate-300 ${
                       draggingSplit || openSideMenu === 'after'
@@ -1129,16 +1378,18 @@ export function WorldRadarMap({
                         : 'opacity-100'
                     }`}
                   >
-                    <span className="num-tabular">
-                      {formatCountriesShort(
-                        afterSummary.countries,
-                        locale,
-                        t.timelineCountriesShort,
-                      )}
-                    </span>
+                    {showCountryCounts && (
+                      <span className="num-tabular">
+                        {formatCountriesShort(
+                          afterSummary.countries,
+                          locale,
+                          t.timelineCountriesShort,
+                        )}
+                      </span>
+                    )}
                     {afterSummary.aiShare !== null && (
                       <>
-                        <span className="mx-1.5 opacity-40">·</span>
+                        {showCountryCounts && <span className="mx-1.5 opacity-40">·</span>}
                         <span
                           className="num-tabular font-bold"
                           style={{ color: indexToColor(afterSummary.aiShare) }}
@@ -1164,7 +1415,7 @@ export function WorldRadarMap({
           <button
             type="button"
             onClick={() => handleZoomBy(1.65)}
-            disabled={transform.k >= MAX_ZOOM - 0.05}
+            disabled={!zoomFlags.canZoomIn}
             aria-label={t.mapZoomIn}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/90 bg-white/95 text-slate-700 shadow-sm backdrop-blur-md transition hover:bg-slate-100 active:scale-95 disabled:cursor-default disabled:opacity-40 dark:border-slate-700/80 dark:bg-[#0d1526]/95 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
           >
@@ -1175,7 +1426,7 @@ export function WorldRadarMap({
           <button
             type="button"
             onClick={() => handleZoomBy(1 / 1.65)}
-            disabled={transform.k <= 1.01}
+            disabled={!zoomFlags.canZoomOut}
             aria-label={t.mapZoomOut}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/90 bg-white/95 text-slate-700 shadow-sm backdrop-blur-md transition hover:bg-slate-100 active:scale-95 disabled:cursor-default disabled:opacity-40 dark:border-slate-700/80 dark:bg-[#0d1526]/95 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
           >
@@ -1186,11 +1437,7 @@ export function WorldRadarMap({
           <button
             type="button"
             onClick={handleResetZoom}
-            disabled={
-              transform.k <= 1.01 &&
-              Math.abs(transform.x) < 2 &&
-              Math.abs(transform.y) < 2
-            }
+            disabled={!zoomFlags.canReset}
             aria-label={t.mapReset}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/90 bg-white/95 text-slate-700 shadow-sm backdrop-blur-md transition hover:bg-slate-100 active:scale-95 disabled:cursor-default disabled:opacity-40 dark:border-slate-700/80 dark:bg-[#0d1526]/95 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
           >
@@ -1202,19 +1449,17 @@ export function WorldRadarMap({
       {/* Floating Hover Tooltip (desktop) */}
       {hover && !draggingSplit && (
         <div
-          className="pointer-events-none fixed z-40 hidden max-w-xs rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-xl backdrop-blur-md dark:border-slate-700 dark:bg-[#0d1424]/95 sm:block"
-          style={{
-            left: Math.min(window.innerWidth - 260, hover.x + 16),
-            top: Math.max(72, hover.y - 16),
-          }}
+          ref={hoverBoxRef}
+          className="pointer-events-none fixed z-40 hidden w-64 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-xl backdrop-blur-md dark:border-slate-700 dark:bg-[#0d1424]/95 sm:block"
+          style={clampHoverPos(hover.x, hover.y)}
         >
           <div className="flex items-center justify-between gap-2 text-sm font-bold text-slate-900 dark:text-white">
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <span className="text-base">{hover.flag}</span>
-              <span>{hover.title}</span>
+              <span className="truncate">{hover.title}</span>
             </span>
             {hover.isMine && (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-400/20 dark:text-amber-300">
+              <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                 {t.myLocationBadge}
               </span>
             )}
@@ -1254,7 +1499,7 @@ export function WorldRadarMap({
                   </span>
                 )}
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {t.panelUsingAi}
+                {isFiltered && filterMetricLabel ? filterMetricLabel : t.panelUsingAi}
               </span>
             </div>
           )}
@@ -1277,9 +1522,30 @@ export function WorldRadarMap({
               {hover.subtitle}
             </div>
           )}
+          {hover.levelShares && !isHistorical && (
+            <div className="mt-2.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+              <LevelBreakdown
+                levelShares={hover.levelShares}
+                myLevel={hover.isMine ? myLevel : null}
+                compact
+                t={t}
+              />
+            </div>
+          )}
           {hover.isMine && (
-            <div className="mt-1 text-[10px] text-slate-400 dark:text-slate-500">
-              {t.myLocationOnlyYou}
+            <div className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+              {myLevel !== null && myLevel !== undefined ? (
+                <>
+                  <span>{LEVEL_META[myLevel].emoji}</span>
+                  <span>
+                    {t.mapMyAnswerHint.replace('{level}', t.levelLabels[myLevel].title)}
+                  </span>
+                </>
+              ) : (
+                <span className="text-[10px] font-normal text-slate-400 dark:text-slate-500">
+                  {t.myLocationOnlyYou}
+                </span>
+              )}
             </div>
           )}
         </div>

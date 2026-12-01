@@ -8,13 +8,6 @@ import {
   getCountryName,
 } from './format';
 
-const LEVEL_STEP_COLORS: Record<0 | 1 | 2 | 3, string> = {
-  0: '#4f46e5',
-  1: '#0891b2',
-  2: '#10b981',
-  3: '#eab308',
-};
-
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -70,7 +63,7 @@ export async function downloadShareCard(
 
   const { signal, comparison } = report;
   const fontFamily = '"Onest", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  const accentColor = LEVEL_STEP_COLORS[signal.level];
+  const accentColor = LEVEL_META[signal.level].color;
 
   // Background gradient
   const bg = ctx.createLinearGradient(0, 0, W, H);
@@ -151,7 +144,7 @@ export async function downloadShareCard(
     const isCurrent = lvl === signal.level;
 
     drawRoundedRect(ctx, x, meterY, stepW, 18, 9);
-    ctx.fillStyle = isFilled ? LEVEL_STEP_COLORS[lvl] : 'rgba(51, 65, 85, 0.7)';
+    ctx.fillStyle = isFilled ? LEVEL_META[lvl].color : 'rgba(51, 65, 85, 0.7)';
     ctx.fill();
 
     ctx.fillStyle = isCurrent ? '#ffffff' : '#64748b';

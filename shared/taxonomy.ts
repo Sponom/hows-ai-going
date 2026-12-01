@@ -105,8 +105,8 @@ export const LEVEL_META: Record<
   UsageLevel,
   { emoji: string; color: string; weight: number }
 > = {
-  0: { emoji: '🧠', color: '#06b6d4', weight: 0 },
-  1: { emoji: '👀', color: '#eab308', weight: 1 },
-  2: { emoji: '⚡', color: '#f97316', weight: 2 },
-  3: { emoji: '🤖', color: '#f43f5e', weight: 3 },
+  0: { emoji: '🧠', color: '#4f46e5', weight: 0 },
+  1: { emoji: '👀', color: '#0891b2', weight: 1 },
+  2: { emoji: '⚡', color: '#10b981', weight: 2 },
+  3: { emoji: '🤖', color: '#eab308', weight: 3 },
 };

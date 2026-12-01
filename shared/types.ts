@@ -18,12 +18,17 @@ export interface CountryStat {
   aiIndex: number;
   /** Share of respondents using AI (level >= 1), 0..100 */
   aiUserShare: number;
+  /** Percentage breakdown for levels 0..3, summing to 100 when count > 0 */
+  levelShares: [number, number, number, number];
   /** Share of AI users who use it in personal life (personal or both), 0..100 */
   personalShare: number;
   /** Share of AI users who use it for work/study (work or both), 0..100 */
   workShare: number;
   strength: SignalStrength;
-  topSymptoms: { id: SymptomId; count: number }[];
+  /** Filtered share (0..100) among AI users or non-AI users when a filter is active */
+  filterShare?: number;
+  topAiCases: { id: SymptomId; count: number; share: number }[];
+  topNoAiReasons: { id: SymptomId; count: number; share: number }[];
   topRoles: { id: RoleId; count: number }[];
 }
 
@@ -36,9 +41,12 @@ export interface CityStat {
   count: number;
   aiIndex: number;
   aiUserShare: number;
+  /** Percentage breakdown for levels 0..3, summing to 100 when count > 0 */
+  levelShares: [number, number, number, number];
   strength: SignalStrength;
   lastSignalAt: number;
-  topSymptom: SymptomId | null;
+  topAiCase: SymptomId | null;
+  topNoAiReason: SymptomId | null;
 }
 
 export interface RoleStat {
@@ -46,6 +54,7 @@ export interface RoleStat {
   count: number;
   aiIndex: number;
   aiUserShare: number;
+  share: number;
 }
 
 export interface SymptomStat {
@@ -81,9 +90,11 @@ export interface RadarSnapshot {
   global: {
     totalSignals: number;
     countriesReached: number;
+    calibratedCountries: number;
     citiesReached: number;
     globalAiIndex: number | null;
     globalAiUserShare: number | null;
+    filterShare: number | null;
     personalShare: number;
     workShare: number;
   };
