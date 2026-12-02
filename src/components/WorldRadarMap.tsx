@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   geoNaturalEarth1,
   geoPath,
@@ -19,6 +20,7 @@ import {
   type HistoryPeriod,
 } from '../../shared/types';
 import type { MySavedLocation } from '../hooks/useRadar';
+import { usePopoverPosition } from '../hooks/usePopoverPosition';
 import type { Dictionary, Locale } from '../i18n/translations';
 import {
   countryCodeToFlag,
@@ -204,11 +206,26 @@ function computeClipSvgX(
   return (screenX - offsetX) / scale;
 }
 
-function clampHoverPos(clientX: number, clientY: number) {
-  return {
-    left: Math.min(window.innerWidth - 280, clientX + 16),
-    top: Math.max(72, Math.min(window.innerHeight - 270, clientY - 16)),
-  };
+function clampHoverPos(
+  clientX: number,
+  clientY: number,
+  boxEl?: HTMLDivElement | null,
+) {
+  const tipW = boxEl?.offsetWidth || 256;
+  const tipH = boxEl?.offsetHeight || 220;
+  const OFFSET = 20;
+  const PAD = 12;
+  const TOP_MIN = 68;
+
+  const fitsRight = clientX + OFFSET + tipW + PAD <= window.innerWidth;
+  let left = fitsRight ? clientX + OFFSET : clientX - OFFSET - tipW;
+  left = Math.max(PAD, Math.min(window.innerWidth - tipW - PAD, left));
+
+  const fitsBelow = clientY + OFFSET + tipH + PAD <= window.innerHeight;
+  let top = fitsBelow ? clientY + OFFSET : clientY - OFFSET - tipH;
+  top = Math.max(TOP_MIN, Math.min(window.innerHeight - tipH - PAD, top));
+
+  return { left, top };
 }
 
 export function WorldRadarMap({
@@ -273,18 +290,52 @@ export function WorldRadarMap({
   const [openSideMenu, setOpenSideMenu] = useState<'before' | 'after' | null>(null);
   const leftPillRef = useRef<HTMLDivElement | null>(null);
   const rightPillRef = useRef<HTMLDivElement | null>(null);
+  const sideMenuPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [disputedToast, setDisputedToast] = useState<string | null>(null);
+  const disputedTimerRef = useRef<number | null>(null);
 
   const isDark = theme === 'dark';
   const showSplit = Boolean(splitCompare && isHistorical && nowCountries && nowCities);
 
+  const sideMenuPos = usePopoverPosition({
+    open: showSplit && openSideMenu !== null,
+    anchorRef: openSideMenu === 'before' ? leftPillRef : rightPillRef,
+    popoverRef: sideMenuPopoverRef,
+    preferredSide: 'bottom',
+    preferredAlign: openSideMenu === 'before' ? 'end' : 'start',
+    gap: 6,
+    padding: 12,
+  });
+
+  const triggerDisputedToastRef = useRef<() => void>(() => {});
+  triggerDisputedToastRef.current = () => {
+    if (disputedTimerRef.current !== null) {
+      window.clearTimeout(disputedTimerRef.current);
+    }
+    setDisputedToast(t.disputedTerritory);
+    disputedTimerRef.current = window.setTimeout(() => {
+      setDisputedToast(null);
+      disputedTimerRef.current = null;
+    }, 2600);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (disputedTimerRef.current !== null) {
+        window.clearTimeout(disputedTimerRef.current);
+      }
+    };
+  }, []);
+
   // Close split period menus on outside click or Escape
   useEffect(() => {
     if (!openSideMenu) return;
-    const handlePointerDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
         leftPillRef.current?.contains(target) ||
-        rightPillRef.current?.contains(target)
+        rightPillRef.current?.contains(target) ||
+        sideMenuPopoverRef.current?.contains(target)
       ) {
         return;
       }
@@ -293,10 +344,10 @@ export function WorldRadarMap({
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpenSideMenu(null);
     };
-    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKey);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKey);
     };
   }, [openSideMenu]);
@@ -456,6 +507,7 @@ export function WorldRadarMap({
         const { x, y, k } = event.transform;
         transformRef.current = { x, y, k };
         applyDomTransform(x, y, k);
+        setDisputedToast((prev) => (prev ? null : prev));
       });
 
     svg.call(behavior);
@@ -545,7 +597,7 @@ export function WorldRadarMap({
     payload: Omit<HoverState, 'x' | 'y'>,
   ) => {
     if (hoverKeyRef.current === hoverKey && hoverBoxRef.current) {
-      const { left, top } = clampHoverPos(e.clientX, e.clientY);
+      const { left, top } = clampHoverPos(e.clientX, e.clientY, hoverBoxRef.current);
       hoverBoxRef.current.style.left = `${left}px`;
       hoverBoxRef.current.style.top = `${top}px`;
       return;
@@ -553,6 +605,13 @@ export function WorldRadarMap({
     hoverKeyRef.current = hoverKey;
     setHover({ x: e.clientX, y: e.clientY, ...payload });
   };
+
+  useLayoutEffect(() => {
+    if (!hover || !hoverBoxRef.current) return;
+    const { left, top } = clampHoverPos(hover.x, hover.y, hoverBoxRef.current);
+    hoverBoxRef.current.style.left = `${left}px`;
+    hoverBoxRef.current.style.top = `${top}px`;
+  }, [hover]);
 
   const clearHover = () => {
     hoverKeyRef.current = null;
@@ -775,7 +834,11 @@ export function WorldRadarMap({
             strokeWidth={0.9}
             strokeDasharray="2.6 2"
             vectorEffect="non-scaling-stroke"
-            style={{ cursor: 'default' }}
+            style={{ cursor: 'pointer' }}
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerDisputedToastRef.current();
+            }}
             onMouseMove={(e) => {
               e.stopPropagation();
               updatePointerPosRef.current(e, `disputed-${key}`, {
@@ -981,6 +1044,7 @@ export function WorldRadarMap({
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         role="img"
         aria-label={t.a11yMapLabel}
+        onClick={() => setDisputedToast((prev) => (prev ? null : prev))}
         className="h-full w-full cursor-grab touch-none active:cursor-grabbing"
         preserveAspectRatio="xMidYMid meet"
       >
@@ -1215,46 +1279,56 @@ export function WorldRadarMap({
                     />
                   </button>
 
-                  {openSideMenu === 'before' && (
-                    <div
-                      role="listbox"
-                      className="absolute right-0 top-full z-30 mt-1.5 w-52 space-y-0.5 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-[#0d1424]"
-                    >
-                      {beforeOptions.map((opt) => {
-                        const optIdx = HISTORY_PERIODS.indexOf(opt);
-                        const disabled = optIdx >= afterIndex;
-                        const selected = opt === beforePeriod;
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            disabled={disabled}
-                            onClick={() => {
-                              onChangeBeforePeriod?.(opt);
-                              setOpenSideMenu(null);
-                            }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
-                              selected
-                                ? 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
-                                : disabled
-                                  ? 'cursor-not-allowed text-slate-300 dark:text-slate-600'
-                                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/80'
-                            }`}
-                          >
-                            <span className="truncate">{t.periodLabels[opt]}</span>
-                            <span className="flex shrink-0 items-center gap-1.5">
-                              <span className="text-[11px] font-normal opacity-60">
-                                {formatPeriodDate(opt, locale)}
+                  {openSideMenu === 'before' &&
+                    typeof document !== 'undefined' &&
+                    createPortal(
+                      <div
+                        ref={sideMenuPopoverRef}
+                        role="listbox"
+                        style={{
+                          top: sideMenuPos.top,
+                          left: sideMenuPos.left,
+                          maxHeight: sideMenuPos.maxHeight,
+                          visibility: sideMenuPos.ready ? 'visible' : 'hidden',
+                        }}
+                        className="fixed z-[60] w-52 max-w-[calc(100vw-24px)] space-y-0.5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-[#0d1424]"
+                      >
+                        {beforeOptions.map((opt) => {
+                          const optIdx = HISTORY_PERIODS.indexOf(opt);
+                          const disabled = optIdx >= afterIndex;
+                          const selected = opt === beforePeriod;
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              disabled={disabled}
+                              onClick={() => {
+                                onChangeBeforePeriod?.(opt);
+                                setOpenSideMenu(null);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                                selected
+                                  ? 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
+                                  : disabled
+                                    ? 'cursor-not-allowed text-slate-300 dark:text-slate-600'
+                                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/80'
+                              }`}
+                            >
+                              <span className="truncate">{t.periodLabels[opt]}</span>
+                              <span className="flex shrink-0 items-center gap-1.5">
+                                <span className="text-[11px] font-normal opacity-60">
+                                  {formatPeriodDate(opt, locale)}
+                                </span>
+                                {selected && <Check className="h-3.5 w-3.5" />}
                               </span>
-                              {selected && <Check className="h-3.5 w-3.5" />}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                            </button>
+                          );
+                        })}
+                      </div>,
+                      document.body,
+                    )}
                 </div>
 
                 {beforeSummary && (showCountryCounts || beforeSummary.aiShare !== null) && (
@@ -1328,46 +1402,56 @@ export function WorldRadarMap({
                     />
                   </button>
 
-                  {openSideMenu === 'after' && (
-                    <div
-                      role="listbox"
-                      className="absolute left-0 top-full z-30 mt-1.5 w-52 space-y-0.5 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-[#0d1424]"
-                    >
-                      {afterOptions.map((opt) => {
-                        const optIdx = HISTORY_PERIODS.indexOf(opt);
-                        const disabled = optIdx <= beforeIndex;
-                        const selected = opt === afterPeriod;
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            disabled={disabled}
-                            onClick={() => {
-                              onChangeAfterPeriod?.(opt);
-                              setOpenSideMenu(null);
-                            }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
-                              selected
-                                ? 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
-                                : disabled
-                                  ? 'cursor-not-allowed text-slate-300 dark:text-slate-600'
-                                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/80'
-                            }`}
-                          >
-                            <span className="truncate">{t.periodLabels[opt]}</span>
-                            <span className="flex shrink-0 items-center gap-1.5">
-                              <span className="text-[11px] font-normal opacity-60">
-                                {formatPeriodDate(opt, locale)}
+                  {openSideMenu === 'after' &&
+                    typeof document !== 'undefined' &&
+                    createPortal(
+                      <div
+                        ref={sideMenuPopoverRef}
+                        role="listbox"
+                        style={{
+                          top: sideMenuPos.top,
+                          left: sideMenuPos.left,
+                          maxHeight: sideMenuPos.maxHeight,
+                          visibility: sideMenuPos.ready ? 'visible' : 'hidden',
+                        }}
+                        className="fixed z-[60] w-52 max-w-[calc(100vw-24px)] space-y-0.5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-[#0d1424]"
+                      >
+                        {afterOptions.map((opt) => {
+                          const optIdx = HISTORY_PERIODS.indexOf(opt);
+                          const disabled = optIdx <= beforeIndex;
+                          const selected = opt === afterPeriod;
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              disabled={disabled}
+                              onClick={() => {
+                                onChangeAfterPeriod?.(opt);
+                                setOpenSideMenu(null);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                                selected
+                                  ? 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
+                                  : disabled
+                                    ? 'cursor-not-allowed text-slate-300 dark:text-slate-600'
+                                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/80'
+                              }`}
+                            >
+                              <span className="truncate">{t.periodLabels[opt]}</span>
+                              <span className="flex shrink-0 items-center gap-1.5">
+                                <span className="text-[11px] font-normal opacity-60">
+                                  {formatPeriodDate(opt, locale)}
+                                </span>
+                                {selected && <Check className="h-3.5 w-3.5" />}
                               </span>
-                              {selected && <Check className="h-3.5 w-3.5" />}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                            </button>
+                          );
+                        })}
+                      </div>,
+                      document.body,
+                    )}
                 </div>
 
                 {afterSummary && (showCountryCounts || afterSummary.aiShare !== null) && (
@@ -1446,12 +1530,19 @@ export function WorldRadarMap({
         </Tooltip>
       </div>
 
+      {/* Tap feedback pill for disputed areas on touch devices */}
+      {disputedToast && (
+        <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border border-slate-200/90 bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-lg backdrop-blur-md dark:border-slate-700/80 dark:bg-[#0d1424]/95 dark:text-slate-200">
+          🗺️ {disputedToast}
+        </div>
+      )}
+
       {/* Floating Hover Tooltip (desktop) */}
       {hover && !draggingSplit && (
         <div
           ref={hoverBoxRef}
           className="pointer-events-none fixed z-40 hidden w-64 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-xl backdrop-blur-md dark:border-slate-700 dark:bg-[#0d1424]/95 sm:block"
-          style={clampHoverPos(hover.x, hover.y)}
+          style={clampHoverPos(hover.x, hover.y, hoverBoxRef.current)}
         >
           <div className="flex items-center justify-between gap-2 text-sm font-bold text-slate-900 dark:text-white">
             <span className="flex min-w-0 items-center gap-2">

@@ -658,11 +658,13 @@ export function SidePanel({
                   side="bottom"
                   align="start"
                   wrap
+                  interactive
+                  className="w-full"
                   label={t.summaryCoverageTooltip}
                 >
-                  <div
-                    tabIndex={0}
-                    className="w-full rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 outline-none transition hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700"
+                  <button
+                    type="button"
+                    className="w-full cursor-pointer rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 text-left outline-none transition hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700"
                   >
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                       <Globe2 className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />
@@ -675,7 +677,7 @@ export function SidePanel({
                         /{APP_CONFIG.totalCountriesTarget}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 </Tooltip>
 
                 {(() => {
@@ -694,11 +696,13 @@ export function SidePanel({
                       side="bottom"
                       align="end"
                       wrap
+                      interactive
+                      className="w-full"
                       label={kpiTooltip}
                     >
-                      <div
-                        tabIndex={0}
-                        className="w-full rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 outline-none transition hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700"
+                      <button
+                        type="button"
+                        className="w-full cursor-pointer rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 text-left outline-none transition hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700"
                       >
                         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                           <Sparkles
@@ -727,7 +731,7 @@ export function SidePanel({
                             ? `${kpiShare}%`
                             : '—'}
                         </div>
-                      </div>
+                      </button>
                     </Tooltip>
                   );
                 })()}

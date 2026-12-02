@@ -50,7 +50,7 @@ export function TopBar({
 
   useEffect(() => {
     if (!langOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
         setLangOpen(false);
       }
@@ -58,10 +58,10 @@ export function TopBar({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setLangOpen(false);
     };
-    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [langOpen]);

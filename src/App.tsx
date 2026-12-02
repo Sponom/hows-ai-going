@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   BarChart3,
@@ -36,6 +37,7 @@ import { SurveyModal } from './components/SurveyModal';
 import { Tooltip } from './components/Tooltip';
 import { TopBar } from './components/TopBar';
 import { WorldRadarMap } from './components/WorldRadarMap';
+import { usePopoverPosition } from './hooks/usePopoverPosition';
 import { useRadar } from './hooks/useRadar';
 import {
   detectInitialLocale,
@@ -112,6 +114,16 @@ export default function App() {
   const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
   const [legendInfoOpen, setLegendInfoOpen] = useState(false);
   const legendRef = useRef<HTMLDivElement | null>(null);
+  const legendPopoverRef = useRef<HTMLDivElement | null>(null);
+  const legendPos = usePopoverPosition({
+    open: legendInfoOpen,
+    anchorRef: legendRef,
+    popoverRef: legendPopoverRef,
+    preferredSide: 'top',
+    preferredAlign: 'end',
+    gap: 8,
+    padding: 12,
+  });
   const [report, setReport] = useState<FieldReportResponse | null>(null);
   const [reportJustSubmitted, setReportJustSubmitted] = useState(false);
 
@@ -317,18 +329,23 @@ export default function App() {
 
   useEffect(() => {
     if (!legendInfoOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (legendRef.current && !legendRef.current.contains(e.target as Node)) {
-        setLegendInfoOpen(false);
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        legendRef.current?.contains(target) ||
+        legendPopoverRef.current?.contains(target)
+      ) {
+        return;
       }
+      setLegendInfoOpen(false);
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setLegendInfoOpen(false);
     };
-    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKey);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKey);
     };
   }, [legendInfoOpen]);
@@ -655,135 +672,147 @@ export default function App() {
                 </button>
               </div>
 
-              {legendInfoOpen && (
-                <div className="absolute bottom-full right-0 z-30 mb-2 w-72 rounded-2xl border border-slate-200 bg-white/95 p-3.5 text-xs shadow-xl backdrop-blur-md dark:border-slate-700 dark:bg-[#0d1424]/95">
-                  <div className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    {t.legendInfoTitle}
-                  </div>
-
-                  {/* Continuous scale explanation */}
-                  <div className="mb-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
-                      <span className="text-indigo-600 dark:text-indigo-400">
-                        {t.legendLow}
-                      </span>
-                      <span
-                        className="h-2 flex-1 rounded-full"
-                        style={{
-                          background:
-                            'linear-gradient(90deg, #4f46e5 0%, #0891b2 35%, #10b981 70%, #eab308 100%)',
-                        }}
-                      />
-                      <span className="text-amber-600 dark:text-yellow-400">
-                        {t.legendHigh}
-                      </span>
+              {legendInfoOpen &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={legendPopoverRef}
+                    style={{
+                      top: legendPos.top,
+                      left: legendPos.left,
+                      maxHeight: legendPos.maxHeight,
+                      visibility: legendPos.ready ? 'visible' : 'hidden',
+                    }}
+                    className="fixed z-50 w-72 max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-slate-200 bg-white/95 p-3.5 text-xs shadow-xl backdrop-blur-md dark:border-slate-700 dark:bg-[#0d1424]/95"
+                  >
+                    <div className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      {t.legendInfoTitle}
                     </div>
-                    <p className="mt-1.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
-                      {t.legendScaleExplain}
-                    </p>
-                  </div>
 
-                  {/* Map symbols 1:1 with rendered map */}
-                  <div className="space-y-2.5 text-slate-700 dark:text-slate-200">
-                    <div className="flex items-start gap-2.5">
-                      <span className="mt-0.5 h-4 w-4 shrink-0 rounded border border-slate-300 bg-[#f8fafc] dark:border-slate-700 dark:bg-[#121b2d]" />
-                      <div className="min-w-0 leading-snug">
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {t.legendNoSignal}
+                    {/* Continuous scale explanation */}
+                    <div className="mb-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                        <span className="text-indigo-600 dark:text-indigo-400">
+                          {t.legendLow}
+                        </span>
+                        <span
+                          className="h-2 flex-1 rounded-full"
+                          style={{
+                            background:
+                              'linear-gradient(90deg, #4f46e5 0%, #0891b2 35%, #10b981 70%, #eab308 100%)',
+                          }}
+                        />
+                        <span className="text-amber-600 dark:text-yellow-400">
+                          {t.legendHigh}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                        {t.legendScaleExplain}
+                      </p>
+                    </div>
+
+                    {/* Map symbols 1:1 with rendered map */}
+                    <div className="space-y-2.5 text-slate-700 dark:text-slate-200">
+                      <div className="flex items-start gap-2.5">
+                        <span className="mt-0.5 h-4 w-4 shrink-0 rounded border border-slate-300 bg-[#f8fafc] dark:border-slate-700 dark:bg-[#121b2d]" />
+                        <div className="min-w-0 leading-snug">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {t.legendNoSignal}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {t.legendNoSignalDesc}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {t.legendNoSignalDesc}
+                      </div>
+
+                      <div className="flex items-start gap-2.5">
+                        <span
+                          className="mt-0.5 h-4 w-4 shrink-0 rounded border border-blue-400/60 dark:border-sky-400/50"
+                          style={{
+                            backgroundImage:
+                              theme === 'dark'
+                                ? 'repeating-linear-gradient(45deg, #17243b, #17243b 3px, rgba(56,189,248,0.45) 3px, rgba(56,189,248,0.45) 4.5px)'
+                                : 'repeating-linear-gradient(45deg, #eff6ff, #eff6ff 3px, rgba(59,130,246,0.45) 3px, rgba(59,130,246,0.45) 4.5px)',
+                          }}
+                        />
+                        <div className="min-w-0 leading-snug">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {t.legendCalibrating}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {t.legendCalibratingDesc}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2.5">
+                        <svg
+                          viewBox="-7 -17 14 20"
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M 0 0 C -3.8 -4.2 -5.5 -7.0 -5.5 -9.5 A 5.5 5.5 0 1 1 5.5 -9.5 C 5.5 -7.0 3.8 -4.2 0 0 Z"
+                            fill="#10b981"
+                            stroke={theme === 'dark' ? '#ffffff' : '#0f172a'}
+                            strokeWidth="1.2"
+                            strokeLinejoin="round"
+                          />
+                          <circle
+                            cx="0"
+                            cy="-9.5"
+                            r="2"
+                            fill={theme === 'dark' ? '#0b1120' : '#ffffff'}
+                            fillOpacity="0.92"
+                          />
+                        </svg>
+                        <div className="min-w-0 leading-snug">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {t.legendCities}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {t.legendCitiesDesc}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2.5">
+                        <svg
+                          viewBox="-16 -20 32 23"
+                          className="mt-0.5 h-4 w-5 shrink-0"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M -9 -18.5 H 9 A 6.25 6.25 0 0 1 9 -6 H 3.2 L 0 -2.5 L -3.2 -6 H -9 A 6.25 6.25 0 0 1 -9 -18.5 Z"
+                            fill={theme === 'dark' ? '#ffffff' : '#0f172a'}
+                            stroke={theme === 'dark' ? '#0f172a' : '#ffffff'}
+                            strokeOpacity="0.3"
+                            strokeWidth="0.9"
+                            strokeLinejoin="round"
+                          />
+                          <circle cx="-8.5" cy="-12.25" r="2.5" fill="#10b981" />
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r="1.9"
+                            fill="#10b981"
+                            stroke={theme === 'dark' ? '#ffffff' : '#0f172a'}
+                            strokeWidth="1"
+                          />
+                        </svg>
+                        <div className="min-w-0 leading-snug">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {t.myLocationBadge}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {t.myLocationOnlyYou}
+                          </div>
                         </div>
                       </div>
                     </div>
-
-                    <div className="flex items-start gap-2.5">
-                      <span
-                        className="mt-0.5 h-4 w-4 shrink-0 rounded border border-blue-400/60 dark:border-sky-400/50"
-                        style={{
-                          backgroundImage:
-                            theme === 'dark'
-                              ? 'repeating-linear-gradient(45deg, #17243b, #17243b 3px, rgba(56,189,248,0.45) 3px, rgba(56,189,248,0.45) 4.5px)'
-                              : 'repeating-linear-gradient(45deg, #eff6ff, #eff6ff 3px, rgba(59,130,246,0.45) 3px, rgba(59,130,246,0.45) 4.5px)',
-                        }}
-                      />
-                      <div className="min-w-0 leading-snug">
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {t.legendCalibrating}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {t.legendCalibratingDesc}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-2.5">
-                      <svg
-                        viewBox="-7 -17 14 20"
-                        className="mt-0.5 h-4 w-4 shrink-0"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M 0 0 C -3.8 -4.2 -5.5 -7.0 -5.5 -9.5 A 5.5 5.5 0 1 1 5.5 -9.5 C 5.5 -7.0 3.8 -4.2 0 0 Z"
-                          fill="#10b981"
-                          stroke={theme === 'dark' ? '#ffffff' : '#0f172a'}
-                          strokeWidth="1.2"
-                          strokeLinejoin="round"
-                        />
-                        <circle
-                          cx="0"
-                          cy="-9.5"
-                          r="2"
-                          fill={theme === 'dark' ? '#0b1120' : '#ffffff'}
-                          fillOpacity="0.92"
-                        />
-                      </svg>
-                      <div className="min-w-0 leading-snug">
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {t.legendCities}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {t.legendCitiesDesc}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-2.5">
-                      <svg
-                        viewBox="-16 -20 32 23"
-                        className="mt-0.5 h-4 w-5 shrink-0"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M -9 -18.5 H 9 A 6.25 6.25 0 0 1 9 -6 H 3.2 L 0 -2.5 L -3.2 -6 H -9 A 6.25 6.25 0 0 1 -9 -18.5 Z"
-                          fill={theme === 'dark' ? '#ffffff' : '#0f172a'}
-                          stroke={theme === 'dark' ? '#0f172a' : '#ffffff'}
-                          strokeOpacity="0.3"
-                          strokeWidth="0.9"
-                          strokeLinejoin="round"
-                        />
-                        <circle cx="-8.5" cy="-12.25" r="2.5" fill="#10b981" />
-                        <circle
-                          cx="0"
-                          cy="0"
-                          r="1.9"
-                          fill="#10b981"
-                          stroke={theme === 'dark' ? '#ffffff' : '#0f172a'}
-                          strokeWidth="1"
-                        />
-                      </svg>
-                      <div className="min-w-0 leading-snug">
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {t.myLocationBadge}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {t.myLocationOnlyYou}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
+                  </div>,
+                  document.body,
+                )}
             </div>
           </div>
 
